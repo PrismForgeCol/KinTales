@@ -565,21 +565,23 @@
                     }
 
                     const prompt = [
-                        `A highly detailed cartoonish portrait avatar of a cute cheerful character named ${newHeroName},`,
-                        newHeroAge ? `youthful appearance,` : '',
-                        newHeroRole ? `who is a ${newHeroRole}.` : '',
-                        newHeroQuirk ? `Character personality: ${newHeroQuirk}.` : '',
-                        finalVisualDescription ? `Visual appearance: ${finalVisualDescription}` : '',
-                        'Pixar Disney 3D animated style, vibrant saturated colors, warm friendly expression,',
-                        'clean solid pastel background, soft round studio lighting, perfect square avatar portrait,',
-                        'high quality digital art, ultra detailed, professional character design.'
+                        `A breathtaking Disney Pixar 3D animation style character portrait of a cute cheerful character named ${newHeroName},`,
+                        newHeroAge ? `youthful animated appearance,` : '',
+                        newHeroRole ? `stylized as an adventurous ${newHeroRole},` : '',
+                        newHeroQuirk ? `Personality and expression: ${newHeroQuirk},` : '',
+                        finalVisualDescription ? `Visual character details: ${finalVisualDescription},` : '',
+                        'modern CGI animated feature film character design, stylized cartoon proportions, oversized expressive glossy eyes, warm friendly smile,',
+                        'soft skin subsurface scattering, volumetric rim lighting, soft studio key light, clean smooth pastel gradient background,',
+                        'Octane 3D render, Pixar character art, ultra-detailed textures, masterpiece, high-end 3D CGI animation.'
                     ].filter(Boolean).join(' ');
-                    
+
+                    const negativePrompt = 'photorealistic, real photograph, live action, raw human skin texture, facial pores, uncanny valley, gloomy, dark, flat 2D, hand drawn sketch, deformed, disfigured, ugly, oversaturated noise, blurry';
+
                     setGeneratedPrompt(prompt);
 
                     // Capture info and trigger download
                     try {
-                        const captureText = `Hero Name: ${newHeroName}\nAge: ${newHeroAge || 'N/A'}\nRole: ${newHeroRole || 'N/A'}\nQuirk: ${newHeroQuirk || 'N/A'}\nVisual Description (extracted from uploaded image): ${finalVisualDescription || 'None'}\n\nGenerated Prompt:\n${prompt}`;
+                        const captureText = `Hero Name: ${newHeroName}\nAge: ${newHeroAge || 'N/A'}\nRole: ${newHeroRole || 'N/A'}\nQuirk: ${newHeroQuirk || 'N/A'}\nVisual Description (extracted from uploaded image): ${finalVisualDescription || 'None'}\n\nGenerated Pixar Prompt:\n${prompt}\n\nNegative Prompt:\n${negativePrompt}`;
                         const blob = new Blob([captureText], { type: 'text/plain' });
                         const url = URL.createObjectURL(blob);
                         const a = document.createElement('a');
@@ -604,6 +606,7 @@
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({
                                 prompt: prompt,
+                                negative_prompt: negativePrompt,
                                 character_id: editingHeroId || null,
                                 user_id: session.user.id
                             })

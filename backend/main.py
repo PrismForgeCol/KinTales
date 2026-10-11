@@ -40,6 +40,7 @@ app.add_middleware(
 
 class GenerateRequest(BaseModel):
     prompt: str
+    negative_prompt: Optional[str] = None
     character_id: Optional[str] = None # If linking to a specific character
     user_id: Optional[str] = None # Linking to the logged-in user
 
@@ -87,11 +88,14 @@ async def generate_image(req: GenerateRequest):
         "Authorization": f"Bearer {RUNPOD_API_KEY}"
     }
 
+    payload_input = {
+        "prompt": req.prompt,
+    }
+    if req.negative_prompt:
+        payload_input["negative_prompt"] = req.negative_prompt
+
     payload = {
-        "input": {
-            "prompt": req.prompt,
-            # Additional model-specific parameters can go here
-        },
+        "input": payload_input,
         "webhook": webhook_url
     }
 
