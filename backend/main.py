@@ -21,6 +21,8 @@ WEBHOOK_BASE_URL = os.getenv("WEBHOOK_BASE_URL")  # e.g., https://your-ngrok-url
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 LOCAL_LLM_URL = os.getenv("LOCAL_LLM_URL", "http://127.0.0.1:8000/v1")
 
+SPARK_IMAGE_URL = os.getenv("SPARK_IMAGE_URL", "http://100.108.210.41:8002")
+
 if GEMINI_API_KEY:
     genai.configure(api_key=GEMINI_API_KEY)
 
@@ -41,12 +43,15 @@ app.add_middleware(
 class GenerateRequest(BaseModel):
     prompt: str
     negative_prompt: Optional[str] = None
+    reference_image: Optional[str] = None # Base64 or URL uploaded photo for likeness preservation
+    strength: Optional[float] = 0.52 # Diffusion strength for img2img (0.45-0.60)
     character_id: Optional[str] = None # If linking to a specific character
     user_id: Optional[str] = None # Linking to the logged-in user
 
 class GenerateResponse(BaseModel):
     status: str
     id: str
+    image_url: Optional[str] = None
 
 @app.get("/")
 def read_root():
@@ -58,28 +63,88 @@ def get_status():
 
 @app.post("/api/generate", response_model=GenerateResponse)
 async def generate_image(req: GenerateRequest):
-    if not supabase:
-        raise HTTPException(status_code=500, detail="Supabase not configured")
-    if not RUNPOD_API_KEY or not RUNPOD_IMAGE_ENDPOINT_ID:
-        raise HTTPException(status_code=500, detail="RunPod not configured")
-
     # Generate a unique ID for this request
     generation_id = str(uuid.uuid4())
 
-    # 1. Log request to database
-    try:
-        supabase.table("image_generations").insert({
-            "id": generation_id,
-            "prompt": req.prompt,
-            "character_id": req.character_id,
-            "user_id": req.user_id,
-            "status": "processing"
-        }).execute()
-    except Exception as e:
-        print(f"Error inserting into Supabase: {e}")
-        raise HTTPException(status_code=500, detail="Database error")
+    # 1. Log request to database if Supabase configured
+    if supabase:
+        try:
+            valid_user_id = None
+            if req.user_id:
+                try:
+                    uuid.UUID(str(req.user_id))
+                    valid_user_id = str(req.user_id)
+                except (ValueError, AttributeError):
+                    valid_user_id = None
 
-    # 2. Trigger RunPod AI
+            supabase.table("image_generations").insert({
+                "id": generation_id,
+                "prompt": req.prompt,
+                "character_id": req.character_id,
+                "user_id": valid_user_id,
+                "status": "processing"
+            }).execute()
+        except Exception as e:
+            print(f"Error inserting into Supabase: {e}")
+
+    # 2. Try NVIDIA DGX Spark Diffusion GPU Endpoint First
+    if SPARK_IMAGE_URL:
+        try:
+            spark_payload = {
+                "prompt": req.prompt,
+                "negative_prompt": req.negative_prompt,
+                "width": 768,
+                "height": 768
+            }
+            if req.reference_image:
+                spark_payload["reference_image"] = req.reference_image
+                spark_payload["strength"] = req.strength or 0.52
+
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                spark_res = await client.post(
+                    f"{SPARK_IMAGE_URL}/generate",
+                    json=spark_payload
+                )
+                if spark_res.status_code == 200:
+                    data = spark_res.json()
+                    image_b64 = data.get("image_base64")
+                    if image_b64:
+                        final_url = image_b64
+
+                        # Upload to Supabase Storage if available
+                        if supabase:
+                            try:
+                                import base64
+                                header, b64_str = image_b64.split(',', 1) if ',' in image_b64 else ('', image_b64)
+                                img_bytes = base64.b64decode(b64_str)
+                                file_name = f"generated/{generation_id}.png"
+                                supabase.storage.from_("images").upload(
+                                    path=file_name,
+                                    file=img_bytes,
+                                    file_options={"content-type": "image/png"}
+                                )
+                                final_url = supabase.storage.from_("images").get_public_url(file_name)
+                            except Exception as storage_err:
+                                print(f"Storage upload fallback: {storage_err}")
+
+                            try:
+                                supabase.table("image_generations").update({
+                                    "status": "completed",
+                                    "image_url": final_url
+                                }).eq("id", generation_id).execute()
+                            except Exception as db_err:
+                                print(f"DB update error: {db_err}")
+
+                        return GenerateResponse(status="completed", id=generation_id, image_url=final_url)
+        except Exception as spark_err:
+            print(f"DGX Spark generation unavailable, falling back to cloud worker: {spark_err}")
+
+    # 3. Fallback to RunPod AI if configured
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase not configured")
+    if not RUNPOD_API_KEY or not RUNPOD_IMAGE_ENDPOINT_ID or RUNPOD_IMAGE_ENDPOINT_ID == "your_runpod_serverless_endpoint_id":
+        raise HTTPException(status_code=500, detail="No active image diffusion provider available (DGX Spark and RunPod unreachable)")
+
     webhook_url = f"{WEBHOOK_BASE_URL}/api/webhook/{generation_id}"
     runpod_url = f"https://api.runpod.ai/v2/{RUNPOD_IMAGE_ENDPOINT_ID}/run"
 
@@ -197,7 +262,10 @@ async def analyze_image(req: AnalyzeImageRequest):
         raise HTTPException(status_code=500, detail="Gemini API not configured")
 
     try:
-        model = genai.GenerativeModel('gemini-1.5-flash-latest')
+        try:
+            model = genai.GenerativeModel('gemini-2.5-flash')
+        except Exception:
+            model = genai.GenerativeModel('gemini-flash-latest')
         
         system_instruction = "Task: Generate a highly detailed visual description from the pictures. Make sure to capture:\n1) What type of character the picture is mainly about to include: Type: human, animal, if animal what kind of animal is it. If human: try to capture age: child, pre-teen, teen, old. If pictures seem to conflict, ignore this trait. If human: capture skin color. If animal: color, any color pattern, if animal has fur is it fluffy, long hair, etc.\n2) any quirky or unusual trails such as snaggle tooth, eye orientation (crossed, lazy, drifting, etc), different color of eyes, etc.\n3) hair or fur style (do the pictures show the subject to have spike or frosted tips in thier hair/fur/mane/etc)\n4) Capture detailed information about eyes, ears, hair/fur/mane/etc, body type: (slim, overweight, athletic, etc, without negative connotations).\n5) Capture anything else relevant.\n\nAlso create a list of 5 fun, personal, entertaining, age appropriate archetypes based on the visual description.\n\nReturn EXACTLY a JSON object with this schema: { \"visual_description\": \"...\", \"archetypes\": [\"The ...\", \"The ...\"] } without markdown formatting."
 

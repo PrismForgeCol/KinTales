@@ -443,14 +443,33 @@
                             ctx.arc(256, 205, 140, 0, Math.PI * 2);
                             ctx.closePath();
                             ctx.clip();
+
+                            // Apply stylized vibrant filter to give photo a cheerful animated pop
+                            ctx.filter = 'contrast(120%) saturate(135%) brightness(105%)';
                             ctx.drawImage(img, 116, 65, 280, 280);
+                            ctx.filter = 'none';
                             ctx.restore();
 
+                            // Crisp white outline
                             ctx.strokeStyle = '#ffffff';
                             ctx.lineWidth = 8;
                             ctx.beginPath();
                             ctx.arc(256, 205, 140, 0, Math.PI * 2);
                             ctx.stroke();
+
+                            // Stylized fallback preview badge so parents know it is an uploaded photo preview
+                            ctx.fillStyle = 'rgba(234, 88, 12, 0.92)';
+                            if (ctx.roundRect) {
+                                ctx.beginPath();
+                                ctx.roundRect(141, 318, 230, 28, 14);
+                                ctx.fill();
+                            } else {
+                                ctx.fillRect(141, 318, 230, 28);
+                            }
+                            ctx.font = 'bold 12px sans-serif';
+                            ctx.textAlign = 'center';
+                            ctx.fillStyle = '#ffffff';
+                            ctx.fillText('📷 REFERENCE PHOTO PREVIEW', 256, 337);
 
                             drawBanner();
                             resolve(canvas.toDataURL('image/png'));
@@ -507,12 +526,71 @@
                             }
                         }
 
-                        setAvatarStatusMsg('🎨 Painting cartoon avatar portrait...');
-                        await new Promise(r => setTimeout(r, 1200));
-                        const avatarDataUrl = await generateProceduralAvatar(newHeroName, newHeroRole, uploadedImages[0]);
-                        setNewHeroAvatar(avatarDataUrl);
-                        setAvatarStatusMsg('🎉 Portrait complete!');
-                        setTimeout(() => setAvatarStatusMsg(''), 2000);
+                        const pixarStylingDirectives = 'modern CGI animated feature film character design, stylized cartoon proportions, oversized expressive glossy eyes, warm friendly smile, soft skin subsurface scattering, volumetric rim lighting, soft studio key light, clean smooth pastel gradient background, Octane 3D render, Pixar character art, ultra-detailed textures, masterpiece, high-end 3D CGI animation.';
+                        const likenessDirective = (uploadedImages && uploadedImages.length > 0)
+                            ? 'faithful cartoon likeness of the reference photo, preserving character facial structure, eye spacing, hair style, skin tone, and cheerful expression in 3D animated cartoon form,'
+                            : '';
+
+                        let prompt = '';
+                        if (generatedPrompt && generatedPrompt.trim().length > 10) {
+                            const cleanGenPrompt = generatedPrompt.trim();
+                            const hasPixar = /pixar|disney 3d/i.test(cleanGenPrompt);
+                            prompt = [
+                                !hasPixar ? `Disney Pixar 3D animation style character portrait of ${newHeroName},` : '',
+                                likenessDirective,
+                                cleanGenPrompt,
+                                !hasPixar ? pixarStylingDirectives : ''
+                            ].filter(Boolean).join(' ');
+                        } else {
+                            prompt = [
+                                `A breathtaking Disney Pixar 3D animation style character portrait of a cute cheerful character named ${newHeroName},`,
+                                likenessDirective,
+                                newHeroAge ? `youthful animated appearance, ${newHeroAge} years old,` : '',
+                                newHeroRole ? `stylized as an adventurous ${newHeroRole},` : '',
+                                newHeroQuirk ? `Personality and expression: ${newHeroQuirk},` : '',
+                                finalVisualDescription ? `Visual character details: ${finalVisualDescription},` : '',
+                                pixarStylingDirectives
+                            ].filter(Boolean).join(' ');
+                            setGeneratedPrompt(prompt);
+                        }
+
+                        const negativePrompt = 'photorealistic, real photograph, live action, raw human skin texture, facial pores, uncanny valley, gloomy, dark, flat 2D, hand drawn sketch, deformed, disfigured, ugly, oversaturated noise, blurry';
+
+                        const backendUrl = window.KINTALES_CONFIG?.BACKEND_URL || 'http://localhost:8001';
+                        let avatarDataUrl = null;
+                        try {
+                            const genRes = await fetch(`${backendUrl}/api/generate`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    prompt: prompt,
+                                    negative_prompt: negativePrompt,
+                                    reference_image: (uploadedImages && uploadedImages.length > 0) ? uploadedImages[0] : null,
+                                    strength: 0.52,
+                                    character_id: null,
+                                    user_id: 'guest'
+                                })
+                            });
+                            if (genRes.ok) {
+                                const genData = await genRes.json();
+                                if (genData.image_url) {
+                                    avatarDataUrl = genData.image_url;
+                                }
+                            }
+                        } catch (e) {
+                            console.warn("Backend DGX Spark generation unavailable for guest:", e);
+                        }
+
+                        if (!avatarDataUrl) {
+                            avatarDataUrl = await generateProceduralAvatar(newHeroName, newHeroRole, uploadedImages[0]);
+                            setNewHeroAvatar(avatarDataUrl);
+                            setAvatarStatusMsg('📷 Reference photo preview ready (AI image generator offline)');
+                            setTimeout(() => setAvatarStatusMsg(''), 4000);
+                        } else {
+                            setNewHeroAvatar(avatarDataUrl);
+                            setAvatarStatusMsg('🎉 Pixar 3D portrait complete!');
+                            setTimeout(() => setAvatarStatusMsg(''), 3000);
+                        }
                     } catch (err) {
                         console.error('Guest avatar generation error:', err);
                         setAvatarStatusMsg(`❌ ${err.message}`);
@@ -564,20 +642,35 @@
                         setAvatarStatusMsg('🎨 Splashing watercolors...');
                     }
 
-                    const prompt = [
-                        `A breathtaking Disney Pixar 3D animation style character portrait of a cute cheerful character named ${newHeroName},`,
-                        newHeroAge ? `youthful animated appearance,` : '',
-                        newHeroRole ? `stylized as an adventurous ${newHeroRole},` : '',
-                        newHeroQuirk ? `Personality and expression: ${newHeroQuirk},` : '',
-                        finalVisualDescription ? `Visual character details: ${finalVisualDescription},` : '',
-                        'modern CGI animated feature film character design, stylized cartoon proportions, oversized expressive glossy eyes, warm friendly smile,',
-                        'soft skin subsurface scattering, volumetric rim lighting, soft studio key light, clean smooth pastel gradient background,',
-                        'Octane 3D render, Pixar character art, ultra-detailed textures, masterpiece, high-end 3D CGI animation.'
-                    ].filter(Boolean).join(' ');
+                    const pixarStylingDirectives = 'modern CGI animated feature film character design, stylized cartoon proportions, oversized expressive glossy eyes, warm friendly smile, soft skin subsurface scattering, volumetric rim lighting, soft studio key light, clean smooth pastel gradient background, Octane 3D render, Pixar character art, ultra-detailed textures, masterpiece, high-end 3D CGI animation.';
+                    const likenessDirective = (uploadedImages && uploadedImages.length > 0)
+                        ? 'faithful cartoon likeness of the reference photo, preserving character facial structure, eye spacing, hair style, skin tone, and cheerful expression in 3D animated cartoon form,'
+                        : '';
+
+                    let prompt = '';
+                    if (generatedPrompt && generatedPrompt.trim().length > 10) {
+                        const cleanGenPrompt = generatedPrompt.trim();
+                        const hasPixar = /pixar|disney 3d/i.test(cleanGenPrompt);
+                        prompt = [
+                            !hasPixar ? `Disney Pixar 3D animation style character portrait of ${newHeroName},` : '',
+                            likenessDirective,
+                            cleanGenPrompt,
+                            !hasPixar ? pixarStylingDirectives : ''
+                        ].filter(Boolean).join(' ');
+                    } else {
+                        prompt = [
+                            `A breathtaking Disney Pixar 3D animation style character portrait of a cute cheerful character named ${newHeroName},`,
+                            likenessDirective,
+                            newHeroAge ? `youthful animated appearance, ${newHeroAge} years old,` : '',
+                            newHeroRole ? `stylized as an adventurous ${newHeroRole},` : '',
+                            newHeroQuirk ? `Personality and expression: ${newHeroQuirk},` : '',
+                            finalVisualDescription ? `Visual character details: ${finalVisualDescription},` : '',
+                            pixarStylingDirectives
+                        ].filter(Boolean).join(' ');
+                        setGeneratedPrompt(prompt);
+                    }
 
                     const negativePrompt = 'photorealistic, real photograph, live action, raw human skin texture, facial pores, uncanny valley, gloomy, dark, flat 2D, hand drawn sketch, deformed, disfigured, ugly, oversaturated noise, blurry';
-
-                    setGeneratedPrompt(prompt);
 
                     // Capture info and trigger download
                     try {
@@ -607,6 +700,8 @@
                             body: JSON.stringify({
                                 prompt: prompt,
                                 negative_prompt: negativePrompt,
+                                reference_image: (uploadedImages && uploadedImages.length > 0) ? uploadedImages[0] : null,
+                                strength: 0.52,
                                 character_id: editingHeroId || null,
                                 user_id: session.user.id
                             })
@@ -616,8 +711,11 @@
                             const data = await response.json();
                             const generationId = data.id;
 
-                            // Poll Supabase for completion
-                            for (let i = 0; i < 60; i++) {
+                            if (data.image_url) {
+                                imageUrl = data.image_url;
+                            } else {
+                                // Poll Supabase for completion
+                                for (let i = 0; i < 60; i++) {
                                 await new Promise(r => setTimeout(r, 2000));
                                 const { data: genData, error: genError } = await supabase
                                     .from('image_generations')
@@ -643,13 +741,16 @@
                     }
 
                     if (!imageUrl) {
-                        // Graceful fallback: generate procedural portrait
+                        // Graceful fallback: generate procedural portrait with photo badge
                         imageUrl = await generateProceduralAvatar(newHeroName, newHeroRole, uploadedImages[0]);
+                        setNewHeroAvatar(imageUrl);
+                        setAvatarStatusMsg('⚠️ AI Image generator offline — showing reference photo preview');
+                        setTimeout(() => setAvatarStatusMsg(''), 6000);
+                    } else {
+                        setNewHeroAvatar(imageUrl);
+                        setAvatarStatusMsg('🎉 Pixar 3D portrait complete!');
+                        setTimeout(() => setAvatarStatusMsg(''), 3000);
                     }
-
-                    setNewHeroAvatar(imageUrl);
-                    setAvatarStatusMsg('🎉 Portrait complete!');
-                    setTimeout(() => setAvatarStatusMsg(''), 2000);
                 } catch (err) {
                     console.error('Avatar generation error:', err);
                     setAvatarStatusMsg(`❌ ${err.message}`);
@@ -1787,7 +1888,35 @@
                                             <textarea value={newHeroQuirk} onChange={(e) => setNewHeroQuirk(e.target.value)}
                                                 placeholder="e.g. Always wears a backwards red hat..." className={`w-full mt-1 p-3
                             rounded-lg border bg-transparent focus:outline-none focus:ring-2 focus:ring-cyan-500
-                            min-h-[100px] ${isNightMode ? 'border-slate-700' : 'border-amber-200'}`}></textarea>
+                            min-h-[80px] ${isNightMode ? 'border-slate-700' : 'border-amber-200'}`}></textarea>
+                                        </div>
+
+                                        {/* Generated Character Prompt & Vision Summary */}
+                                        <div>
+                                            <div className="flex justify-between items-center mb-1">
+                                                <label className={`text-xs font-bold uppercase tracking-wider ${theme.textMuted}`}>
+                                                    Character Prompt (AI Vision & Diffusion)
+                                                </label>
+                                                {generatedPrompt && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setGeneratedPrompt('')}
+                                                        className="text-[10px] text-slate-400 hover:text-amber-400 transition-colors"
+                                                        title="Reset character prompt to auto-synthesize from photos and traits"
+                                                    >
+                                                        Reset to Auto
+                                                    </button>
+                                                )}
+                                            </div>
+                                            <textarea
+                                                value={generatedPrompt}
+                                                onChange={(e) => setGeneratedPrompt(e.target.value)}
+                                                placeholder="Auto-generated character prompt based on reference photos and personality spark..."
+                                                className={`w-full mt-1 p-3 text-xs rounded-lg border bg-transparent focus:outline-none focus:ring-2 focus:ring-cyan-500 min-h-[85px] leading-relaxed ${isNightMode ? 'border-slate-700 text-slate-300' : 'border-amber-200 text-slate-700'}`}
+                                            ></textarea>
+                                            <p className={`text-[10px] ${theme.textMuted} mt-1`}>
+                                                Used by the DGX Spark diffusion model along with reference photos for Pixar likeness retention.
+                                            </p>
                                         </div>
 
                                         {/* ─── Magical Portrait Generator ─── */}
