@@ -1,5 +1,7 @@
 import os
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
+import itertools
+import threading
 from fastapi import FastAPI, BackgroundTasks, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -22,6 +24,21 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 LOCAL_LLM_URL = os.getenv("LOCAL_LLM_URL", "http://127.0.0.1:8000/v1")
 
 SPARK_IMAGE_URL = os.getenv("SPARK_IMAGE_URL", "http://100.108.210.41:8002")
+_raw_spark_urls = os.getenv("SPARK_IMAGE_URLS", SPARK_IMAGE_URL)
+SPARK_IMAGE_URLS: List[str] = [u.strip().rstrip("/") for u in _raw_spark_urls.split(",") if u.strip()]
+_spark_rr_lock = threading.Lock()
+_spark_rr_index = 0
+
+
+def _get_ordered_spark_urls() -> List[str]:
+    """Return DGX Spark endpoints rotated round-robin so concurrent requests spread across nodes with automatic failover."""
+    global _spark_rr_index
+    if not SPARK_IMAGE_URLS:
+        return []
+    with _spark_rr_lock:
+        start = _spark_rr_index % len(SPARK_IMAGE_URLS)
+        _spark_rr_index += 1
+    return SPARK_IMAGE_URLS[start:] + SPARK_IMAGE_URLS[:start]
 
 if GEMINI_API_KEY:
     genai.configure(api_key=GEMINI_API_KEY)
@@ -44,7 +61,10 @@ class GenerateRequest(BaseModel):
     prompt: str
     negative_prompt: Optional[str] = None
     reference_image: Optional[str] = None # Base64 or URL uploaded photo for likeness preservation
-    strength: Optional[float] = 0.52 # Diffusion strength for img2img (0.45-0.60)
+    reference_images: Optional[List[str]] = None # Optional multi-reference photos (up to 2) for FLUX.2 Klein
+    strength: Optional[float] = 0.52 # Diffusion strength (used by img2img models)
+    width: Optional[int] = 1024
+    height: Optional[int] = 1024
     character_id: Optional[str] = None # If linking to a specific character
     user_id: Optional[str] = None # Linking to the logged-in user
 
@@ -52,6 +72,9 @@ class GenerateResponse(BaseModel):
     status: str
     id: str
     image_url: Optional[str] = None
+    node: Optional[str] = None
+    engine: Optional[str] = None
+    duration_ms: Optional[float] = None
 
 @app.get("/")
 def read_root():
@@ -59,7 +82,24 @@ def read_root():
 
 @app.get("/api/status")
 def get_status():
-    return {"status": "online", "message": "KinTales API is running"}
+    return {"status": "online", "message": "KinTales API is running", "spark_nodes": SPARK_IMAGE_URLS}
+
+
+@app.get("/api/sparks/health")
+async def get_sparks_health():
+    """Check live health of all configured DGX Spark diffusion nodes."""
+    statuses = []
+    async with httpx.AsyncClient(timeout=4.0) as client:
+        for url in SPARK_IMAGE_URLS:
+            try:
+                res = await client.get(f"{url}/health")
+                if res.status_code == 200:
+                    statuses.append({"url": url, "online": True, **res.json()})
+                else:
+                    statuses.append({"url": url, "online": False, "status_code": res.status_code})
+            except Exception as err:
+                statuses.append({"url": url, "online": False, "error": str(err)})
+    return {"nodes": statuses, "online_count": sum(1 for s in statuses if s.get("online"))}
 
 @app.post("/api/generate", response_model=GenerateResponse)
 async def generate_image(req: GenerateRequest):
@@ -87,57 +127,69 @@ async def generate_image(req: GenerateRequest):
         except Exception as e:
             print(f"Error inserting into Supabase: {e}")
 
-    # 2. Try NVIDIA DGX Spark Diffusion GPU Endpoint First
-    if SPARK_IMAGE_URL:
-        try:
-            spark_payload = {
-                "prompt": req.prompt,
-                "negative_prompt": req.negative_prompt,
-                "width": 768,
-                "height": 768
-            }
-            if req.reference_image:
-                spark_payload["reference_image"] = req.reference_image
-                spark_payload["strength"] = req.strength or 0.52
+    # 2. Try NVIDIA DGX Spark Diffusion GPU Cluster (Round-Robin + Automatic Failover)
+    spark_candidates = _get_ordered_spark_urls()
+    if spark_candidates:
+        spark_payload = {
+            "prompt": req.prompt,
+            "negative_prompt": req.negative_prompt,
+            "width": req.width or 1024,
+            "height": req.height or 1024,
+        }
+        if req.reference_images:
+            spark_payload["reference_images"] = req.reference_images[:2]
+        elif req.reference_image:
+            spark_payload["reference_image"] = req.reference_image
+        if req.strength is not None:
+            spark_payload["strength"] = req.strength
 
-            async with httpx.AsyncClient(timeout=60.0) as client:
-                spark_res = await client.post(
-                    f"{SPARK_IMAGE_URL}/generate",
-                    json=spark_payload
-                )
-                if spark_res.status_code == 200:
-                    data = spark_res.json()
-                    image_b64 = data.get("image_base64")
-                    if image_b64:
-                        final_url = image_b64
+        for spark_url in spark_candidates:
+            try:
+                async with httpx.AsyncClient(timeout=90.0) as client:
+                    spark_res = await client.post(
+                        f"{spark_url}/generate",
+                        json=spark_payload
+                    )
+                    if spark_res.status_code == 200:
+                        data = spark_res.json()
+                        image_b64 = data.get("image_base64")
+                        if image_b64:
+                            final_url = image_b64
 
-                        # Upload to Supabase Storage if available
-                        if supabase:
-                            try:
-                                import base64
-                                header, b64_str = image_b64.split(',', 1) if ',' in image_b64 else ('', image_b64)
-                                img_bytes = base64.b64decode(b64_str)
-                                file_name = f"generated/{generation_id}.png"
-                                supabase.storage.from_("images").upload(
-                                    path=file_name,
-                                    file=img_bytes,
-                                    file_options={"content-type": "image/png"}
-                                )
-                                final_url = supabase.storage.from_("images").get_public_url(file_name)
-                            except Exception as storage_err:
-                                print(f"Storage upload fallback: {storage_err}")
+                            # Upload to Supabase Storage if available
+                            if supabase:
+                                try:
+                                    import base64
+                                    header, b64_str = image_b64.split(',', 1) if ',' in image_b64 else ('', image_b64)
+                                    img_bytes = base64.b64decode(b64_str)
+                                    file_name = f"generated/{generation_id}.png"
+                                    supabase.storage.from_("images").upload(
+                                        path=file_name,
+                                        file=img_bytes,
+                                        file_options={"content-type": "image/png"}
+                                    )
+                                    final_url = supabase.storage.from_("images").get_public_url(file_name)
+                                except Exception as storage_err:
+                                    print(f"Storage upload fallback: {storage_err}")
 
-                            try:
-                                supabase.table("image_generations").update({
-                                    "status": "completed",
-                                    "image_url": final_url
-                                }).eq("id", generation_id).execute()
-                            except Exception as db_err:
-                                print(f"DB update error: {db_err}")
+                                try:
+                                    supabase.table("image_generations").update({
+                                        "status": "completed",
+                                        "image_url": final_url
+                                    }).eq("id", generation_id).execute()
+                                except Exception as db_err:
+                                    print(f"DB update error: {db_err}")
 
-                        return GenerateResponse(status="completed", id=generation_id, image_url=final_url)
-        except Exception as spark_err:
-            print(f"DGX Spark generation unavailable, falling back to cloud worker: {spark_err}")
+                            return GenerateResponse(
+                                status="completed",
+                                id=generation_id,
+                                image_url=final_url,
+                                node=data.get("node", spark_url),
+                                engine=data.get("engine"),
+                                duration_ms=data.get("duration_ms"),
+                            )
+            except Exception as spark_err:
+                print(f"DGX Spark node {spark_url} unavailable, trying next node: {spark_err}")
 
     # 3. Fallback to RunPod AI if configured
     if not supabase:

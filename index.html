@@ -566,6 +566,7 @@
                                     prompt: prompt,
                                     negative_prompt: negativePrompt,
                                     reference_image: (uploadedImages && uploadedImages.length > 0) ? uploadedImages[0] : null,
+                                    reference_images: (uploadedImages && uploadedImages.length > 0) ? uploadedImages.slice(0, 2) : null,
                                     strength: 0.52,
                                     character_id: null,
                                     user_id: 'guest'
@@ -701,6 +702,7 @@
                                 prompt: prompt,
                                 negative_prompt: negativePrompt,
                                 reference_image: (uploadedImages && uploadedImages.length > 0) ? uploadedImages[0] : null,
+                                reference_images: (uploadedImages && uploadedImages.length > 0) ? uploadedImages.slice(0, 2) : null,
                                 strength: 0.52,
                                 character_id: editingHeroId || null,
                                 user_id: session.user.id
