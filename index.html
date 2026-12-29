@@ -526,29 +526,31 @@
                             }
                         }
 
-                        const pixarStylingDirectives = 'modern CGI animated feature film character design, stylized cartoon proportions, oversized expressive glossy eyes, warm friendly smile, soft skin subsurface scattering, volumetric rim lighting, soft studio key light, clean smooth pastel gradient background, Octane 3D render, Pixar character art, ultra-detailed textures, masterpiece, high-end 3D CGI animation.';
+                        const pixarStylingDirectives = 'modern Disney Pixar 3D animated feature film character design, stylized cartoon proportions, oversized expressive glossy eyes, warm friendly expression, volumetric rim lighting, soft studio key light, clean smooth pastel gradient background, Octane 3D render, Pixar character art, ultra-detailed fur or hair textures, masterpiece, high-end 3D CGI animation.';
                         const likenessDirective = (uploadedImages && uploadedImages.length > 0)
-                            ? 'faithful cartoon likeness of the reference photo, preserving character facial structure, eye spacing, hair style, skin tone, and cheerful expression in 3D animated cartoon form,'
+                            ? 'faithful 3D animated cartoon likeness of the EXACT subject shown in the reference photo(s), strictly preserving their exact species (keep animal as animal, human as human — never turn a pet into a human or put a human face on an animal), exact fur or hair pattern, markings, eye color, ear shape, and cheerful expression, cleanly re-posed as a front-facing studio portrait,'
                             : '';
 
                         let prompt = '';
                         if (generatedPrompt && generatedPrompt.trim().length > 10) {
                             const cleanGenPrompt = generatedPrompt.trim();
                             const hasPixar = /pixar|disney 3d/i.test(cleanGenPrompt);
+                            const needsVisual = finalVisualDescription && !cleanGenPrompt.toLowerCase().includes(finalVisualDescription.slice(0, 24).toLowerCase());
                             prompt = [
                                 !hasPixar ? `Disney Pixar 3D animation style character portrait of ${newHeroName},` : '',
                                 likenessDirective,
+                                needsVisual ? `Visual character details from reference photo: ${finalVisualDescription},` : '',
                                 cleanGenPrompt,
                                 !hasPixar ? pixarStylingDirectives : ''
                             ].filter(Boolean).join(' ');
                         } else {
                             prompt = [
-                                `A breathtaking Disney Pixar 3D animation style character portrait of a cute cheerful character named ${newHeroName},`,
+                                `A breathtaking Disney Pixar 3D animation style character portrait of a cute cheerful hero named ${newHeroName},`,
                                 likenessDirective,
-                                newHeroAge ? `youthful animated appearance, ${newHeroAge} years old,` : '',
+                                finalVisualDescription ? `Visual character details from reference photo: ${finalVisualDescription},` : '',
+                                newHeroAge ? `age ${newHeroAge},` : '',
                                 newHeroRole ? `stylized as an adventurous ${newHeroRole},` : '',
                                 newHeroQuirk ? `Personality and expression: ${newHeroQuirk},` : '',
-                                finalVisualDescription ? `Visual character details: ${finalVisualDescription},` : '',
                                 pixarStylingDirectives
                             ].filter(Boolean).join(' ');
                             setGeneratedPrompt(prompt);
@@ -643,29 +645,31 @@
                         setAvatarStatusMsg('🎨 Splashing watercolors...');
                     }
 
-                    const pixarStylingDirectives = 'modern CGI animated feature film character design, stylized cartoon proportions, oversized expressive glossy eyes, warm friendly smile, soft skin subsurface scattering, volumetric rim lighting, soft studio key light, clean smooth pastel gradient background, Octane 3D render, Pixar character art, ultra-detailed textures, masterpiece, high-end 3D CGI animation.';
+                    const pixarStylingDirectives = 'modern Disney Pixar 3D animated feature film character design, stylized cartoon proportions, oversized expressive glossy eyes, warm friendly expression, volumetric rim lighting, soft studio key light, clean smooth pastel gradient background, Octane 3D render, Pixar character art, ultra-detailed fur or hair textures, masterpiece, high-end 3D CGI animation.';
                     const likenessDirective = (uploadedImages && uploadedImages.length > 0)
-                        ? 'faithful cartoon likeness of the reference photo, preserving character facial structure, eye spacing, hair style, skin tone, and cheerful expression in 3D animated cartoon form,'
+                        ? 'faithful 3D animated cartoon likeness of the EXACT subject shown in the reference photo(s), strictly preserving their exact species (keep animal as animal, human as human — never turn a pet into a human or put a human face on an animal), exact fur or hair pattern, markings, eye color, ear shape, and cheerful expression, cleanly re-posed as a front-facing studio portrait,'
                         : '';
 
                     let prompt = '';
                     if (generatedPrompt && generatedPrompt.trim().length > 10) {
                         const cleanGenPrompt = generatedPrompt.trim();
                         const hasPixar = /pixar|disney 3d/i.test(cleanGenPrompt);
+                        const needsVisual = finalVisualDescription && !cleanGenPrompt.toLowerCase().includes(finalVisualDescription.slice(0, 24).toLowerCase());
                         prompt = [
                             !hasPixar ? `Disney Pixar 3D animation style character portrait of ${newHeroName},` : '',
                             likenessDirective,
+                            needsVisual ? `Visual character details from reference photo: ${finalVisualDescription},` : '',
                             cleanGenPrompt,
                             !hasPixar ? pixarStylingDirectives : ''
                         ].filter(Boolean).join(' ');
                     } else {
                         prompt = [
-                            `A breathtaking Disney Pixar 3D animation style character portrait of a cute cheerful character named ${newHeroName},`,
+                            `A breathtaking Disney Pixar 3D animation style character portrait of a cute cheerful hero named ${newHeroName},`,
                             likenessDirective,
-                            newHeroAge ? `youthful animated appearance, ${newHeroAge} years old,` : '',
+                            finalVisualDescription ? `Visual character details from reference photo: ${finalVisualDescription},` : '',
+                            newHeroAge ? `age ${newHeroAge},` : '',
                             newHeroRole ? `stylized as an adventurous ${newHeroRole},` : '',
                             newHeroQuirk ? `Personality and expression: ${newHeroQuirk},` : '',
-                            finalVisualDescription ? `Visual character details: ${finalVisualDescription},` : '',
                             pixarStylingDirectives
                         ].filter(Boolean).join(' ');
                         setGeneratedPrompt(prompt);

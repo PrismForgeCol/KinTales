@@ -24,6 +24,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 LOCAL_LLM_URL = os.getenv("LOCAL_LLM_URL", "http://127.0.0.1:8000/v1")
 
 SPARK_IMAGE_URL = os.getenv("SPARK_IMAGE_URL", "http://100.108.210.41:8002")
+SPARK_VISION_URL = os.getenv("SPARK_VISION_URL", "http://100.121.168.32:8003")
 _raw_spark_urls = os.getenv("SPARK_IMAGE_URLS", SPARK_IMAGE_URL)
 SPARK_IMAGE_URLS: List[str] = [u.strip().rstrip("/") for u in _raw_spark_urls.split(",") if u.strip()]
 _spark_rr_lock = threading.Lock()
@@ -310,8 +311,23 @@ class AnalyzeImageRequest(BaseModel):
 
 @app.post("/api/analyze-image")
 async def analyze_image(req: AnalyzeImageRequest):
+    # 1. Try local DGX Spark Vision-Language Model (Qwen2.5-VL-7B-Instruct) first
+    if SPARK_VISION_URL:
+        try:
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                vres = await client.post(
+                    f"{SPARK_VISION_URL.rstrip('/')}/analyze",
+                    json={"image_base64": req.image_base64, "mime_type": req.mime_type},
+                )
+                if vres.status_code == 200:
+                    return vres.json()
+                print(f"Local Spark Vision responded with {vres.status_code}: {vres.text[:200]}")
+        except Exception as vision_err:
+            print(f"Local Spark Vision unavailable, falling back to Gemini: {vision_err}")
+
+    # 2. Fallback to Gemini API if configured
     if not GEMINI_API_KEY:
-        raise HTTPException(status_code=500, detail="Gemini API not configured")
+        raise HTTPException(status_code=500, detail="Local Spark Vision unavailable and Gemini API not configured")
 
     try:
         try:
