@@ -387,6 +387,23 @@
             const [newHeroAvatar, setNewHeroAvatar] = useState(''); // base64 data URL
             const [isGeneratingAvatar, setIsGeneratingAvatar] = useState(false);
             const [avatarStatusMsg, setAvatarStatusMsg] = useState('');
+            const [sessionGeneratedAvatars, setSessionGeneratedAvatars] = useState([]); // [{ id, url, model, feedbackUsed, createdAt }]
+            const [selectedSessionAvatarId, setSelectedSessionAvatarId] = useState(null);
+            const [portraitFeedback, setPortraitFeedback] = useState('');
+
+            const recordSessionAvatar = (url, modelLabel, feedbackText) => {
+                const entry = {
+                    id: 'gen-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+                    url,
+                    model: modelLabel || 'flux2-klein-4b',
+                    feedbackUsed: feedbackText || '',
+                    createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                };
+                setSessionGeneratedAvatars(prev => [...prev, entry]);
+                setSelectedSessionAvatarId(entry.id);
+                setNewHeroAvatar(url);
+                setPortraitFeedback('');
+            };
 
             // Helper: renders either a <img> (for URL/base64 avatars) or emoji text
             const renderCharacterAvatar = (avatarOrEmoji, name, imgClassName, emojiClassName) => {
@@ -554,12 +571,23 @@
                         }
 
                         const pixarStylingDirectives = 'modern Disney Pixar 3D animated feature film character design, stylized cartoon proportions, oversized expressive glossy eyes, warm friendly expression, volumetric rim lighting, soft studio key light, clean smooth pastel gradient background, Octane 3D render, Pixar character art, ultra-detailed fur or hair textures, masterpiece, high-end 3D CGI animation.';
+                        const selectedSessionAvatar = sessionGeneratedAvatars.find(a => a.id === selectedSessionAvatarId);
+                        const feedbackText = portraitFeedback.trim();
                         const likenessDirective = (uploadedImages && uploadedImages.length > 0)
                             ? 'faithful 3D animated cartoon likeness of the EXACT subject shown in the reference photo(s), strictly preserving their exact species (keep animal as animal, human as human — never turn a pet into a human or put a human face on an animal), exact fur or hair pattern, markings, eye color, ear shape, and cheerful expression, cleanly re-posed as a front-facing studio portrait,'
                             : '';
 
                         let prompt = '';
-                        if (generatedPrompt && generatedPrompt.trim().length > 10) {
+                        let refImageToSend = (uploadedImages && uploadedImages.length > 0) ? uploadedImages[0] : null;
+                        let refImagesToSend = (uploadedImages && uploadedImages.length > 0) ? uploadedImages.slice(0, 2) : null;
+
+                        if (selectedSessionAvatar) {
+                            refImageToSend = selectedSessionAvatar.url;
+                            refImagesToSend = [selectedSessionAvatar.url];
+                            prompt = feedbackText
+                                ? `Edit and refine this exact 3D Pixar animated character portrait from the reference image. Keep the exact same character identity, species (human or animal), markings, and Pixar 3D art style, while applying these requested changes: ${feedbackText}. ${pixarStylingDirectives}`
+                                : `Create a fresh polished variation of this exact 3D Pixar animated character portrait from the reference image, keeping the exact same character identity, species (human or animal), markings, and Pixar 3D art style. ${pixarStylingDirectives}`;
+                        } else if (generatedPrompt && generatedPrompt.trim().length > 10) {
                             const cleanGenPrompt = generatedPrompt.trim();
                             const hasPixar = /pixar|disney 3d/i.test(cleanGenPrompt);
                             const needsVisual = finalVisualDescription && !cleanGenPrompt.toLowerCase().includes(finalVisualDescription.slice(0, 24).toLowerCase());
@@ -594,8 +622,8 @@
                                 body: JSON.stringify({
                                     prompt: prompt,
                                     negative_prompt: negativePrompt,
-                                    reference_image: (uploadedImages && uploadedImages.length > 0) ? uploadedImages[0] : null,
-                                    reference_images: (uploadedImages && uploadedImages.length > 0) ? uploadedImages.slice(0, 2) : null,
+                                    reference_image: refImageToSend,
+                                    reference_images: refImagesToSend,
                                     strength: 0.52,
                                     character_id: null,
                                     user_id: 'guest'
@@ -617,8 +645,8 @@
                             setAvatarStatusMsg('📷 Reference photo preview ready (AI image generator offline)');
                             setTimeout(() => setAvatarStatusMsg(''), 4000);
                         } else {
-                            setNewHeroAvatar(avatarDataUrl);
-                            setAvatarStatusMsg('🎉 Pixar 3D portrait complete!');
+                            recordSessionAvatar(avatarDataUrl, 'flux2-klein-4b', selectedSessionAvatar ? feedbackText : '');
+                            setAvatarStatusMsg(selectedSessionAvatar ? '🎉 Refined portrait complete!' : '🎉 Pixar 3D portrait complete!');
                             setTimeout(() => setAvatarStatusMsg(''), 3000);
                         }
                     } catch (err) {
@@ -673,12 +701,23 @@
                     }
 
                     const pixarStylingDirectives = 'modern Disney Pixar 3D animated feature film character design, stylized cartoon proportions, oversized expressive glossy eyes, warm friendly expression, volumetric rim lighting, soft studio key light, clean smooth pastel gradient background, Octane 3D render, Pixar character art, ultra-detailed fur or hair textures, masterpiece, high-end 3D CGI animation.';
+                    const selectedSessionAvatar = sessionGeneratedAvatars.find(a => a.id === selectedSessionAvatarId);
+                    const feedbackText = portraitFeedback.trim();
                     const likenessDirective = (uploadedImages && uploadedImages.length > 0)
                         ? 'faithful 3D animated cartoon likeness of the EXACT subject shown in the reference photo(s), strictly preserving their exact species (keep animal as animal, human as human — never turn a pet into a human or put a human face on an animal), exact fur or hair pattern, markings, eye color, ear shape, and cheerful expression, cleanly re-posed as a front-facing studio portrait,'
                         : '';
 
                     let prompt = '';
-                    if (generatedPrompt && generatedPrompt.trim().length > 10) {
+                    let refImageToSend = (uploadedImages && uploadedImages.length > 0) ? uploadedImages[0] : null;
+                    let refImagesToSend = (uploadedImages && uploadedImages.length > 0) ? uploadedImages.slice(0, 2) : null;
+
+                    if (selectedSessionAvatar) {
+                        refImageToSend = selectedSessionAvatar.url;
+                        refImagesToSend = [selectedSessionAvatar.url];
+                        prompt = feedbackText
+                            ? `Edit and refine this exact 3D Pixar animated character portrait from the reference image. Keep the exact same character identity, species (human or animal), markings, and Pixar 3D art style, while applying these requested changes: ${feedbackText}. ${pixarStylingDirectives}`
+                            : `Create a fresh polished variation of this exact 3D Pixar animated character portrait from the reference image, keeping the exact same character identity, species (human or animal), markings, and Pixar 3D art style. ${pixarStylingDirectives}`;
+                    } else if (generatedPrompt && generatedPrompt.trim().length > 10) {
                         const cleanGenPrompt = generatedPrompt.trim();
                         const hasPixar = /pixar|disney 3d/i.test(cleanGenPrompt);
                         const needsVisual = finalVisualDescription && !cleanGenPrompt.toLowerCase().includes(finalVisualDescription.slice(0, 24).toLowerCase());
@@ -707,7 +746,7 @@
                     // Capture info and trigger download (DEV mode only so regular users aren't prompted with debug files)
                     if (showDevWidgets) {
                         try {
-                            const captureText = `Hero Name: ${newHeroName}\nModel: ${selectedImageModel}\nAge: ${newHeroAge || 'N/A'}\nRole: ${newHeroRole || 'N/A'}\nQuirk: ${newHeroQuirk || 'N/A'}\nVisual Description (extracted from uploaded image): ${finalVisualDescription || 'None'}\n\nGenerated Pixar Prompt:\n${prompt}\n\nNegative Prompt:\n${negativePrompt}`;
+                            const captureText = `Hero Name: ${newHeroName}\nModel: ${selectedImageModel}\nRefining Session Portrait: ${selectedSessionAvatar ? 'Yes' : 'No'}\nFeedback: ${feedbackText || 'None'}\nAge: ${newHeroAge || 'N/A'}\nRole: ${newHeroRole || 'N/A'}\nQuirk: ${newHeroQuirk || 'N/A'}\nVisual Description (extracted from uploaded image): ${finalVisualDescription || 'None'}\n\nGenerated Pixar Prompt:\n${prompt}\n\nNegative Prompt:\n${negativePrompt}`;
                             const blob = new Blob([captureText], { type: 'text/plain' });
                             const url = URL.createObjectURL(blob);
                             const a = document.createElement('a');
@@ -735,8 +774,8 @@
                             body: JSON.stringify({
                                 prompt: prompt,
                                 negative_prompt: negativePrompt,
-                                reference_image: (uploadedImages && uploadedImages.length > 0) ? uploadedImages[0] : null,
-                                reference_images: (uploadedImages && uploadedImages.length > 0) ? uploadedImages.slice(0, 2) : null,
+                                reference_image: refImageToSend,
+                                reference_images: refImagesToSend,
                                 strength: 0.52,
                                 model: activeModel,
                                 character_id: editingHeroId || null,
@@ -790,8 +829,8 @@
                         setAvatarStatusMsg('⚠️ AI Image generator offline — showing reference photo preview');
                         setTimeout(() => setAvatarStatusMsg(''), 6000);
                     } else {
-                        setNewHeroAvatar(imageUrl);
-                        setAvatarStatusMsg('🎉 Pixar 3D portrait complete!');
+                        recordSessionAvatar(imageUrl, activeModel, selectedSessionAvatar ? feedbackText : '');
+                        setAvatarStatusMsg(selectedSessionAvatar ? '🎉 Refined portrait complete!' : '🎉 Pixar 3D portrait complete!');
                         setTimeout(() => setAvatarStatusMsg(''), 3000);
                     }
                 } catch (err) {
@@ -816,6 +855,9 @@
                 setArchetypeList(hero.archetype_list || []);
                 setArchetypeIndex(0);
                 setNewHeroAvatar(hero.avatar || '');
+                setSessionGeneratedAvatars([]);
+                setSelectedSessionAvatarId(null);
+                setPortraitFeedback('');
                 setHeroTab('training');
             };
 
@@ -1032,6 +1074,9 @@
                     setNewHeroAge('');
                     setNewHeroQuirk('');
                     setNewHeroAvatar('');
+                    setSessionGeneratedAvatars([]);
+                    setSelectedSessionAvatarId(null);
+                    setPortraitFeedback('');
                     setUploadedImages([]);
                     setArchetypeMode('standard');
                     setVisualDescription('');
@@ -1138,6 +1183,9 @@
                     setNewHeroAge('');
                     setNewHeroQuirk('');
                     setNewHeroAvatar('');
+                    setSessionGeneratedAvatars([]);
+                    setSelectedSessionAvatarId(null);
+                    setPortraitFeedback('');
                     setUploadedImages([]);
                     setArchetypeMode('standard');
                     setVisualDescription('');
@@ -1161,6 +1209,9 @@
                 setNewHeroQuirk('');
                 setNewHeroAvatar('');
                 setUploadedImages([]);
+                setSessionGeneratedAvatars([]);
+                setSelectedSessionAvatarId(null);
+                setPortraitFeedback('');
                 setHeroTab('gallery');
             };
 
@@ -2073,7 +2124,7 @@
                                                     </div>
                                                     {newHeroAvatar && !isGeneratingAvatar && (
                                                         <button
-                                                            onClick={() => setNewHeroAvatar('')}
+                                                            onClick={() => { setNewHeroAvatar(''); setSelectedSessionAvatarId(null); }}
                                                             className="p-1.5 rounded-full text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-colors"
                                                             title="Remove portrait"
                                                         >
@@ -2093,6 +2144,8 @@
                                                 >
                                                     {isGeneratingAvatar ? (
                                                         <><Loader2 className="w-4 h-4 animate-spin" /> Painting the magic...</>
+                                                    ) : selectedSessionAvatarId ? (
+                                                        <><Sparkles className="w-4 h-4" /> {portraitFeedback.trim() ? 'Regenerate with Feedback' : 'Regenerate Magical Portrait'}</>
                                                     ) : newHeroAvatar ? (
                                                         <><Sparkles className="w-4 h-4" /> Regenerate Magical Portrait</>
                                                     ) : (
@@ -2103,6 +2156,86 @@
                                                     <p className={`text-center text-xs font-medium ${avatarStatusMsg.startsWith('❌') ? 'text-red-400' : 'text-green-500'}`}>
                                                         {avatarStatusMsg}
                                                     </p>
+                                                )}
+
+                                                {/* ─── Session Generated Portraits Gallery & Iterative Refinement Feedback ─── */}
+                                                {sessionGeneratedAvatars.length > 0 && (
+                                                    <div className={`mt-2 pt-3 border-t space-y-2.5 ${isNightMode ? 'border-slate-700' : 'border-amber-200'}`}>
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <p className={`text-[11px] font-bold uppercase tracking-wider ${theme.textMuted}`}>
+                                                                Session Portraits ({sessionGeneratedAvatars.length})
+                                                            </p>
+                                                            {selectedSessionAvatarId ? (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => { setSelectedSessionAvatarId(null); setPortraitFeedback(''); }}
+                                                                    className={`text-[10px] font-semibold px-2 py-0.5 rounded border transition-colors ${isNightMode ? 'border-slate-600 text-slate-300 hover:bg-slate-700' : 'border-amber-300 text-amber-800 hover:bg-amber-100'}`}
+                                                                    title="Deselect so the next generation starts fresh from your uploaded photos"
+                                                                >
+                                                                    Use Original Photos
+                                                                </button>
+                                                            ) : (
+                                                                <span className={`text-[10px] ${theme.textMuted}`}>Click a portrait to select or refine</span>
+                                                            )}
+                                                        </div>
+
+                                                        <div className="grid grid-cols-4 gap-2">
+                                                            {sessionGeneratedAvatars.map((item, idx) => {
+                                                                const isSelected = item.id === selectedSessionAvatarId;
+                                                                return (
+                                                                    <button
+                                                                        key={item.id}
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            setSelectedSessionAvatarId(item.id);
+                                                                            setNewHeroAvatar(item.url);
+                                                                        }}
+                                                                        title={`Portrait #${idx + 1} (${item.createdAt})${item.feedbackUsed ? ' · Feedback: ' + item.feedbackUsed : ''}`}
+                                                                        className={`relative rounded-lg overflow-hidden aspect-square border-2 transition-all focus:outline-none ${
+                                                                            isSelected
+                                                                                ? (isNightMode ? 'border-cyan-400 ring-2 ring-cyan-400/50 scale-[1.03]' : 'border-amber-500 ring-2 ring-amber-400/60 scale-[1.03]')
+                                                                                : (isNightMode ? 'border-slate-700 opacity-75 hover:opacity-100' : 'border-amber-200 opacity-80 hover:opacity-100')
+                                                                        }`}
+                                                                    >
+                                                                        <img src={item.url} alt={`Generated portrait #${idx + 1}`} className="w-full h-full object-cover" />
+                                                                        <span className={`absolute top-1 left-1 text-[9px] font-bold px-1.5 py-0.5 rounded ${isSelected ? 'bg-amber-500 text-white' : 'bg-black/60 text-white'}`}>
+                                                                            #{idx + 1}
+                                                                        </span>
+                                                                        {isSelected && (
+                                                                            <span className="absolute bottom-1 right-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500 text-white shadow">
+                                                                                ✓
+                                                                            </span>
+                                                                        )}
+                                                                    </button>
+                                                                );
+                                                            })}
+                                                        </div>
+
+                                                        {selectedSessionAvatarId && (() => {
+                                                            const selIdx = sessionGeneratedAvatars.findIndex(a => a.id === selectedSessionAvatarId);
+                                                            return (
+                                                                <div className={`p-2.5 rounded-xl border ${isNightMode ? 'bg-slate-900/70 border-cyan-500/40' : 'bg-amber-50/90 border-amber-300'}`}>
+                                                                    <div className="flex items-center justify-between mb-1">
+                                                                        <label className={`text-[11px] font-bold uppercase tracking-wider ${isNightMode ? 'text-cyan-300' : 'text-amber-900'}`}>
+                                                                            Refine Portrait #{selIdx + 1} (Optional Feedback)
+                                                                        </label>
+                                                                        <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${isNightMode ? 'bg-cyan-500/20 text-cyan-300' : 'bg-amber-200/80 text-amber-900'}`}>
+                                                                            Ref: #{selIdx + 1}
+                                                                        </span>
+                                                                    </div>
+                                                                    <textarea
+                                                                        value={portraitFeedback}
+                                                                        onChange={(e) => setPortraitFeedback(e.target.value)}
+                                                                        placeholder="Describe what to change (e.g., add a golden compass collar, make eyes brighter green, warmer smile, starry blue background)..."
+                                                                        className={`w-full p-2 text-xs rounded-lg border bg-transparent focus:outline-none focus:ring-2 min-h-[60px] leading-snug ${isNightMode ? 'border-slate-700 text-slate-200 focus:ring-cyan-500 placeholder-slate-500' : 'border-amber-300 text-slate-800 focus:ring-amber-500 placeholder-amber-700/50'}`}
+                                                                    />
+                                                                    <p className={`text-[10px] mt-1 ${theme.textMuted}`}>
+                                                                        Next <strong>Regenerate</strong> uses Portrait #{selIdx + 1} + your feedback. Click <strong>{editingHeroId ? 'Update Hero' : 'Save Hero'}</strong> to save Portrait #{selIdx + 1}.
+                                                                    </p>
+                                                                </div>
+                                                            );
+                                                        })()}
+                                                    </div>
                                                 )}
                                             </div>
                                         </div>
