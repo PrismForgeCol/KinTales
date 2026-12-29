@@ -25,6 +25,7 @@ LOCAL_LLM_URL = os.getenv("LOCAL_LLM_URL", "http://127.0.0.1:8000/v1")
 
 SPARK_IMAGE_URL = os.getenv("SPARK_IMAGE_URL", "http://100.108.210.41:8002")
 SPARK_VISION_URL = os.getenv("SPARK_VISION_URL", "http://100.121.168.32:8003")
+SPARK_DEV_IMAGE_URL = os.getenv("SPARK_DEV_IMAGE_URL", "http://100.121.168.32:8004")
 _raw_spark_urls = os.getenv("SPARK_IMAGE_URLS", SPARK_IMAGE_URL)
 SPARK_IMAGE_URLS: List[str] = [u.strip().rstrip("/") for u in _raw_spark_urls.split(",") if u.strip()]
 _spark_rr_lock = threading.Lock()
@@ -63,6 +64,7 @@ class GenerateRequest(BaseModel):
     negative_prompt: Optional[str] = None
     reference_image: Optional[str] = None # Base64 or URL uploaded photo for likeness preservation
     reference_images: Optional[List[str]] = None # Optional multi-reference photos (up to 2) for FLUX.2 Klein
+    model: Optional[str] = "flux2-klein-4b" # Default production model; DEV users can select comparison models
     strength: Optional[float] = 0.52 # Diffusion strength (used by img2img models)
     width: Optional[int] = 1024
     height: Optional[int] = 1024
@@ -128,12 +130,16 @@ async def generate_image(req: GenerateRequest):
         except Exception as e:
             print(f"Error inserting into Supabase: {e}")
 
-    # 2. Try NVIDIA DGX Spark Diffusion GPU Cluster (Round-Robin + Automatic Failover)
-    spark_candidates = _get_ordered_spark_urls()
+    # 2. Try NVIDIA DGX Spark Diffusion GPU Cluster
+    requested_model = (req.model or "flux2-klein-4b").strip().lower()
+    is_dev_alt_model = requested_model not in ("", "flux2-klein-4b", "default")
+
+    spark_candidates = [SPARK_DEV_IMAGE_URL.rstrip("/")] if (is_dev_alt_model and SPARK_DEV_IMAGE_URL) else _get_ordered_spark_urls()
     if spark_candidates:
         spark_payload = {
             "prompt": req.prompt,
             "negative_prompt": req.negative_prompt,
+            "model": requested_model,
             "width": req.width or 1024,
             "height": req.height or 1024,
         }
@@ -144,9 +150,10 @@ async def generate_image(req: GenerateRequest):
         if req.strength is not None:
             spark_payload["strength"] = req.strength
 
+        req_timeout = 300.0 if is_dev_alt_model else 90.0
         for spark_url in spark_candidates:
             try:
-                async with httpx.AsyncClient(timeout=90.0) as client:
+                async with httpx.AsyncClient(timeout=req_timeout) as client:
                     spark_res = await client.post(
                         f"{spark_url}/generate",
                         json=spark_payload

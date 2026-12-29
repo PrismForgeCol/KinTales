@@ -36,8 +36,28 @@
         import {
             Sun, Moon, Sparkles, BookOpen, Users,
             Wand2, Image as ImageIcon, Upload, ChevronRight,
-            Library, Camera, Shield, PlayCircle, Map, UserPlus, Loader2, Pencil, X
+            Library, Camera, Shield, PlayCircle, Map, UserPlus, Loader2, Pencil, X, Terminal, Cpu
         } from 'lucide-react';
+
+        // ─── Role-Based Access Control (USER, ADMIN, DEV) ───
+        const ROLES = { USER: 'USER', ADMIN: 'ADMIN', DEV: 'DEV' };
+        const DEV_EMAILS = ['info@prismforge.studio'];
+        const ADMIN_EMAILS = ['admin@kintales.com'];
+
+        const resolveUserRole = (authUser) => {
+            if (!authUser || authUser.isGuest) return ROLES.USER;
+            const email = (authUser.email || '').trim().toLowerCase();
+            if (DEV_EMAILS.includes(email)) return ROLES.DEV;
+            if (ADMIN_EMAILS.includes(email) || authUser.app_metadata?.role === ROLES.ADMIN) return ROLES.ADMIN;
+            return ROLES.USER;
+        };
+
+        const DEV_IMAGE_MODELS = [
+            { id: 'flux2-klein-4b', label: 'FLUX.2 Klein 4B (Default · Dual-Spark · ~4.5s · Apache 2.0)' },
+            { id: 'qwen-edit-2511', label: 'Qwen-Image-Edit-2511 4-Step Lightning (Highest Likeness · ~15s · Apache 2.0)' },
+            { id: 'z-image-turbo', label: 'Z-Image-Turbo (9-Step T2I / img2img · ~9-12s · Apache 2.0)' },
+            { id: 'moss-sft-4step', label: 'MOSS-Image-SFT 4-Step LoRA (T2I Only · ~10s · Apache 2.0)' },
+        ];
 
         const supabaseUrl = 'https://wdjcsbdywbfoeayploni.supabase.co';
         const supabaseKey = 'sb_publishable_wJkAdB8VD5Tfxjxce6QbhQ_G7c_7_ak';
@@ -159,9 +179,16 @@
             const [currentView, setCurrentView] = useState('landing'); // landing, auth, hub, heroes, forge, archive
             const [session, setSession] = useState(null);
             const [user, setUser] = useState(null);
-            const [isAdmin, setIsAdmin] = useState(false);
+            const [userRole, setUserRole] = useState(ROLES.USER);
+            const [devModeEnabled, setDevModeEnabled] = useState(true);
+            const [selectedImageModel, setSelectedImageModel] = useState('flux2-klein-4b');
+            const [lastGenMeta, setLastGenMeta] = useState(null);
             const [isGuest, setIsGuest] = useState(false);
             const [guestAvatarCount, setGuestAvatarCount] = useState(0);
+
+            const isDev = userRole === ROLES.DEV;
+            const isAdmin = userRole === ROLES.ADMIN;
+            const showDevWidgets = isDev && devModeEnabled;
 
             const startGuestSession = () => {
                 const guestUser = {
@@ -179,7 +206,7 @@
                 ]);
                 setSession({ user: guestUser, isGuest: true });
                 setUser(guestUser);
-                setIsAdmin(false);
+                setUserRole(ROLES.USER);
                 setCurrentView('hub');
             };
 
@@ -199,7 +226,7 @@
                     if (!isGuest) {
                         setSession(session);
                         setUser(session?.user);
-                        setIsAdmin(session?.user?.email === 'admin@kintales.com');
+                        setUserRole(resolveUserRole(session?.user));
                     }
                 });
 
@@ -207,7 +234,7 @@
                     if (!isGuest) {
                         setSession(session);
                         setUser(session?.user);
-                        setIsAdmin(session?.user?.email === 'admin@kintales.com');
+                        setUserRole(resolveUserRole(session?.user));
                         if (!session && currentView !== 'landing' && currentView !== 'auth') {
                             setCurrentView('landing');
                         }
@@ -677,25 +704,28 @@
 
                     const negativePrompt = 'photorealistic, real photograph, live action, raw human skin texture, facial pores, uncanny valley, gloomy, dark, flat 2D, hand drawn sketch, deformed, disfigured, ugly, oversaturated noise, blurry';
 
-                    // Capture info and trigger download
-                    try {
-                        const captureText = `Hero Name: ${newHeroName}\nAge: ${newHeroAge || 'N/A'}\nRole: ${newHeroRole || 'N/A'}\nQuirk: ${newHeroQuirk || 'N/A'}\nVisual Description (extracted from uploaded image): ${finalVisualDescription || 'None'}\n\nGenerated Pixar Prompt:\n${prompt}\n\nNegative Prompt:\n${negativePrompt}`;
-                        const blob = new Blob([captureText], { type: 'text/plain' });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-                        a.href = url;
-                        a.download = `Portrait_Info_${newHeroName.replace(/[^a-z0-9]/gi, '_')}_${timestamp}.txt`;
-                        document.body.appendChild(a);
-                        a.click();
-                        document.body.removeChild(a);
-                        URL.revokeObjectURL(url);
-                    } catch(err) {
-                        console.error('Failed to download prompt info:', err);
+                    // Capture info and trigger download (DEV mode only so regular users aren't prompted with debug files)
+                    if (showDevWidgets) {
+                        try {
+                            const captureText = `Hero Name: ${newHeroName}\nModel: ${selectedImageModel}\nAge: ${newHeroAge || 'N/A'}\nRole: ${newHeroRole || 'N/A'}\nQuirk: ${newHeroQuirk || 'N/A'}\nVisual Description (extracted from uploaded image): ${finalVisualDescription || 'None'}\n\nGenerated Pixar Prompt:\n${prompt}\n\nNegative Prompt:\n${negativePrompt}`;
+                            const blob = new Blob([captureText], { type: 'text/plain' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+                            a.href = url;
+                            a.download = `Portrait_Info_${newHeroName.replace(/[^a-z0-9]/gi, '_')}_${timestamp}.txt`;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            URL.revokeObjectURL(url);
+                        } catch(err) {
+                            console.error('Failed to download prompt info:', err);
+                        }
                     }
 
                     // Call our Python Backend to generate image
                     const backendUrl = window.KINTALES_CONFIG?.BACKEND_URL || 'http://localhost:8001';
+                    const activeModel = showDevWidgets ? selectedImageModel : 'flux2-klein-4b';
                     let imageUrl = null;
 
                     try {
@@ -708,6 +738,7 @@
                                 reference_image: (uploadedImages && uploadedImages.length > 0) ? uploadedImages[0] : null,
                                 reference_images: (uploadedImages && uploadedImages.length > 0) ? uploadedImages.slice(0, 2) : null,
                                 strength: 0.52,
+                                model: activeModel,
                                 character_id: editingHeroId || null,
                                 user_id: session.user.id
                             })
@@ -716,6 +747,11 @@
                         if (response.ok) {
                             const data = await response.json();
                             const generationId = data.id;
+                            setLastGenMeta({
+                                node: data.node || 'dgx-spark',
+                                engine: data.engine || activeModel,
+                                duration_ms: data.duration_ms || null,
+                            });
 
                             if (data.image_url) {
                                 imageUrl = data.image_url;
@@ -1411,7 +1447,23 @@
                                 Open Your Portal
                             </button>
                         ) : (
-                            <div className="flex gap-2 items-center">
+                            <div className="flex gap-2 items-center flex-wrap">
+                                {isDev && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setDevModeEnabled(!devModeEnabled)}
+                                        id="devModeToggleButton"
+                                        className={`px-3 py-1.5 rounded-full font-mono text-xs font-bold tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
+                                            devModeEnabled
+                                                ? 'bg-fuchsia-600 text-white border-2 border-fuchsia-400 shadow-md shadow-fuchsia-600/40 hover:bg-fuchsia-500'
+                                                : 'bg-transparent text-fuchsia-500 border-2 border-dashed border-fuchsia-500/70 hover:bg-fuchsia-500/10'
+                                        }`}
+                                        title={devModeEnabled ? 'DEV Mode Active — Click to preview standard USER experience' : 'Previewing standard USER view — Click to enable DEV widgets'}
+                                    >
+                                        <Terminal className="w-3.5 h-3.5" />
+                                        {devModeEnabled ? 'DEV MODE: ON' : 'DEV MODE: OFF'}
+                                    </button>
+                                )}
                                 {isAdmin && <span className="mr-2 text-xs font-bold text-cyan-500 border border-cyan-500 px-2 py-1 rounded-full">ADMIN</span>}
                                 <button onClick={() => setCurrentView('hub')}
                                     className={`px-4 py-2 rounded-full font-semibold transition-all bg-transparent border-2 ${isNightMode ? 'border-slate-700 hover:bg-slate-800' : 'border-amber-200 hover:bg-amber-100'}`}
@@ -1898,33 +1950,83 @@
                             min-h-[80px] ${isNightMode ? 'border-slate-700' : 'border-amber-200'}`}></textarea>
                                         </div>
 
-                                        {/* Generated Character Prompt & Vision Summary */}
-                                        <div>
-                                            <div className="flex justify-between items-center mb-1">
-                                                <label className={`text-xs font-bold uppercase tracking-wider ${theme.textMuted}`}>
-                                                    Character Prompt (AI Vision & Diffusion)
-                                                </label>
-                                                {generatedPrompt && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setGeneratedPrompt('')}
-                                                        className="text-[10px] text-slate-400 hover:text-amber-400 transition-colors"
-                                                        title="Reset character prompt to auto-synthesize from photos and traits"
-                                                    >
-                                                        Reset to Auto
-                                                    </button>
+                                        {/* ─── DEV WIDGET: Generated Character Prompt & Vision Summary ─── */}
+                                        {showDevWidgets && (
+                                            <div className={`rounded-xl border-2 border-dashed p-3.5 transition-all ${
+                                                isNightMode
+                                                    ? 'border-fuchsia-400/80 bg-fuchsia-950/30'
+                                                    : 'border-fuchsia-500/80 bg-fuchsia-50/80'
+                                            }`}>
+                                                <div className="flex justify-between items-center mb-1.5 gap-2">
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-fuchsia-600 text-white font-mono text-[10px] font-bold tracking-wider uppercase">
+                                                            <Terminal className="w-3 h-3" /> DEV
+                                                        </span>
+                                                        <label className={`text-xs font-bold uppercase tracking-wider font-mono ${isNightMode ? 'text-fuchsia-300' : 'text-fuchsia-800'}`}>
+                                                            Character Prompt (AI Vision & Diffusion)
+                                                        </label>
+                                                    </div>
+                                                    {generatedPrompt && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setGeneratedPrompt('')}
+                                                            className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded border transition-colors ${isNightMode ? 'border-fuchsia-500/50 text-fuchsia-300 hover:bg-fuchsia-500/20' : 'border-fuchsia-400 text-fuchsia-700 hover:bg-fuchsia-200/60'}`}
+                                                            title="Reset character prompt to auto-synthesize from photos and traits"
+                                                        >
+                                                            Reset to Auto
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                <textarea
+                                                    value={generatedPrompt}
+                                                    onChange={(e) => setGeneratedPrompt(e.target.value)}
+                                                    placeholder="Auto-generated character prompt based on reference photos and personality spark..."
+                                                    className={`w-full mt-1 p-3 text-xs font-mono rounded-lg border bg-transparent focus:outline-none focus:ring-2 focus:ring-fuchsia-500 min-h-[85px] leading-relaxed ${isNightMode ? 'border-fuchsia-500/40 text-fuchsia-100 placeholder-fuchsia-400/50' : 'border-fuchsia-300 text-slate-800 placeholder-fuchsia-400'}`}
+                                                ></textarea>
+                                                <p className={`text-[10px] font-mono mt-1 ${isNightMode ? 'text-fuchsia-300/70' : 'text-fuchsia-700/80'}`}>
+                                                    DEV Inspector · Sent to DGX Spark diffusion pipeline with reference photos (auto-downloads prompt .txt in DEV mode).
+                                                </p>
+                                            </div>
+                                        )}
+
+                                        {/* ─── DEV WIDGET: AI Diffusion Model Switcher ─── */}
+                                        {showDevWidgets && (
+                                            <div className={`rounded-xl border-2 border-dashed p-3.5 transition-all ${
+                                                isNightMode
+                                                    ? 'border-fuchsia-400/80 bg-fuchsia-950/30'
+                                                    : 'border-fuchsia-500/80 bg-fuchsia-50/80'
+                                            }`}>
+                                                <div className="flex items-center justify-between mb-1.5">
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-fuchsia-600 text-white font-mono text-[10px] font-bold tracking-wider uppercase">
+                                                            <Cpu className="w-3 h-3" /> DEV
+                                                        </span>
+                                                        <label className={`text-xs font-bold uppercase tracking-wider font-mono ${isNightMode ? 'text-fuchsia-300' : 'text-fuchsia-800'}`}>
+                                                            Diffusion Model Selector
+                                                        </label>
+                                                    </div>
+                                                </div>
+                                                <select
+                                                    value={selectedImageModel}
+                                                    onChange={(e) => setSelectedImageModel(e.target.value)}
+                                                    className={`w-full mt-1 p-2.5 text-xs font-mono rounded-lg border focus:outline-none focus:ring-2 focus:ring-fuchsia-500 ${
+                                                        isNightMode
+                                                            ? 'bg-slate-900 border-fuchsia-500/50 text-fuchsia-100'
+                                                            : 'bg-white border-fuchsia-300 text-slate-800'
+                                                    }`}
+                                                >
+                                                    {DEV_IMAGE_MODELS.map(m => (
+                                                        <option key={m.id} value={m.id}>{m.label}</option>
+                                                    ))}
+                                                </select>
+                                                {lastGenMeta && (
+                                                    <p className={`text-[10px] font-mono mt-1.5 ${isNightMode ? 'text-fuchsia-300' : 'text-fuchsia-700'}`}>
+                                                        Last render: <strong>{lastGenMeta.engine}</strong> on <strong>{lastGenMeta.node}</strong>
+                                                        {lastGenMeta.duration_ms ? ` · ${(lastGenMeta.duration_ms / 1000).toFixed(2)}s` : ''}
+                                                    </p>
                                                 )}
                                             </div>
-                                            <textarea
-                                                value={generatedPrompt}
-                                                onChange={(e) => setGeneratedPrompt(e.target.value)}
-                                                placeholder="Auto-generated character prompt based on reference photos and personality spark..."
-                                                className={`w-full mt-1 p-3 text-xs rounded-lg border bg-transparent focus:outline-none focus:ring-2 focus:ring-cyan-500 min-h-[85px] leading-relaxed ${isNightMode ? 'border-slate-700 text-slate-300' : 'border-amber-200 text-slate-700'}`}
-                                            ></textarea>
-                                            <p className={`text-[10px] ${theme.textMuted} mt-1`}>
-                                                Used by the DGX Spark diffusion model along with reference photos for Pixar likeness retention.
-                                            </p>
-                                        </div>
+                                        )}
 
                                         {/* ─── Magical Portrait Generator ─── */}
                                         <div className={`rounded-2xl border-2 overflow-hidden ${isNightMode ? 'border-slate-700 bg-slate-800/60' : 'border-amber-200 bg-amber-50/40'}`}>
