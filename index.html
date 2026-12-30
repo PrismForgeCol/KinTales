@@ -412,8 +412,21 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                             };
                         });
 
+                        const emptyStoryIds = mappedStories
+                            .filter(s => !s.pages || s.pages.length === 0)
+                            .map(s => s.id);
+
+                        if (emptyStoryIds.length > 0) {
+                            supabase.from('stories').delete().in('id', emptyStoryIds).then(({ error }) => {
+                                if (error) console.warn('Could not delete empty archived stories:', error);
+                                else console.log(`Cleaned up ${emptyStoryIds.length} empty archived story record(s)`);
+                            });
+                        }
+
+                        const validStories = mappedStories.filter(s => s.pages && s.pages.length > 0);
+
                         setCharacters(mappedChars);
-                        setStories(mappedStories);
+                        setStories(validStories);
 
                         // Try to load adventure_tracks from Supabase with LocalStorage fallback
                         try {
@@ -1557,6 +1570,28 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                 } catch (err) {
                     console.error("Error deleting track:", err);
                     alert("Failed to delete track: " + err.message);
+                }
+            };
+
+            const handleDeleteStory = async (storyId, e) => {
+                if (e) e.stopPropagation();
+                if (!window.confirm('Delete this story from The Archive?')) return;
+                try {
+                    if (!isGuest) {
+                        const { error } = await supabase.from('stories').delete().eq('id', storyId);
+                        if (error) throw error;
+                        try {
+                            const pagesKey = `kintales_story_pages_${session.user.id}`;
+                            const map = JSON.parse(localStorage.getItem(pagesKey) || '{}');
+                            delete map[storyId];
+                            localStorage.setItem(pagesKey, JSON.stringify(map));
+                        } catch (_) {}
+                    }
+                    setStories(prev => prev.filter(s => s.id !== storyId));
+                    if (readingStory?.id === storyId) setReadingStory(null);
+                } catch (err) {
+                    console.error('Error deleting story:', err);
+                    alert('Failed to delete story: ' + err.message);
                 }
             };
 
@@ -2994,7 +3029,15 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                         onClick={() => { setReadingStory(story); setReaderPageIdx(0); }}
                                         className={`rounded-3xl border-2 overflow-hidden transition-all hover:scale-[1.02] cursor-pointer ${theme.card} hover:border-cyan-500`}
                                     >
-                                        <div className={`h-44 bg-gradient-to-br ${story.theme.color} p-6 flex items-end justify-between relative overflow-hidden`}>
+                                        <div className={`h-44 bg-gradient-to-br ${story.theme.color} p-6 flex items-end justify-between relative overflow-hidden group`}>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => handleDeleteStory(story.id, e)}
+                                                className="absolute top-3 right-3 z-20 p-1.5 rounded-full bg-black/50 text-white opacity-0 group-hover:opacity-100 hover:bg-red-500 transition-all"
+                                                title="Delete story"
+                                            >
+                                                <X className="w-4 h-4" />
+                                            </button>
                                             {coverImg && (
                                                 <img src={coverImg} alt={story.title} className="absolute inset-0 w-full h-full object-cover" />
                                             )}
