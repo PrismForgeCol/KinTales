@@ -171,12 +171,12 @@ async def generate_image(req: GenerateRequest):
                                     header, b64_str = image_b64.split(',', 1) if ',' in image_b64 else ('', image_b64)
                                     img_bytes = base64.b64decode(b64_str)
                                     file_name = f"generated/{generation_id}.png"
-                                    supabase.storage.from_("images").upload(
+                                    supabase.storage.from_("hero_images").upload(
                                         path=file_name,
                                         file=img_bytes,
                                         file_options={"content-type": "image/png"}
                                     )
-                                    final_url = supabase.storage.from_("images").get_public_url(file_name)
+                                    final_url = supabase.storage.from_("hero_images").get_public_url(file_name)
                                 except Exception as storage_err:
                                     print(f"Storage upload fallback: {storage_err}")
 

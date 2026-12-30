@@ -1143,10 +1143,14 @@
 
                     // Save to LocalStorage for offline persistence / consistent cache state
                     const saveToLocal = (key, value) => {
-                        const str = localStorage.getItem(key) || '{}';
-                        const obj = JSON.parse(str);
-                        obj[data.id] = value;
-                        localStorage.setItem(key, JSON.stringify(obj));
+                        try {
+                            const str = localStorage.getItem(key) || '{}';
+                            const obj = JSON.parse(str);
+                            obj[data.id] = value;
+                            localStorage.setItem(key, JSON.stringify(obj));
+                        } catch (storageErr) {
+                            console.warn(`LocalStorage quota warning for ${key}:`, storageErr);
+                        }
                     };
 
                     saveToLocal(`kintales_hero_ages_${session.user.id}`, newHeroAge);
