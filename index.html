@@ -2120,7 +2120,9 @@
                                                     <img
                                                         src={newHeroAvatar}
                                                         alt="Character Avatar"
-                                                        className="w-full h-48 object-cover"
+                                                        onMouseEnter={() => setHoveredRefImage(newHeroAvatar)}
+                                                        onMouseLeave={() => setHoveredRefImage(null)}
+                                                        className="w-full h-48 object-cover cursor-zoom-in"
                                                     />
                                                 ) : (
                                                     <div className={`w-full h-48 flex flex-col items-center justify-center gap-2 ${
@@ -2217,6 +2219,8 @@
                                                                         <button
                                                                             key={item.id}
                                                                             type="button"
+                                                                            onMouseEnter={() => setHoveredRefImage(item.url)}
+                                                                            onMouseLeave={() => setHoveredRefImage(null)}
                                                                             onClick={() => {
                                                                                 if (isSelected) {
                                                                                     setSelectedSessionAvatarId(null);
@@ -2227,7 +2231,7 @@
                                                                                 }
                                                                             }}
                                                                             title={isSelected ? 'Tap or click to deselect (next regenerate will use original photos)' : 'Tap or click to select for preview, feedback, or saving'}
-                                                                            className={`shrink-0 w-16 h-16 rounded-xl overflow-hidden snap-start transition-all focus:outline-none select-none ${
+                                                                            className={`shrink-0 w-16 h-16 rounded-xl overflow-hidden snap-start transition-all focus:outline-none select-none cursor-zoom-in ${
                                                                                 isSelected
                                                                                     ? (isNightMode
                                                                                         ? 'border-[3px] border-cyan-400 ring-2 ring-cyan-400/70 shadow-lg shadow-cyan-500/30 scale-105 opacity-100'
