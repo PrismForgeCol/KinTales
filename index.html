@@ -296,9 +296,28 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
 
             // Local State for specific views
             const [heroTab, setHeroTab] = useState('gallery'); // gallery, training
-            const [selectedHero, setSelectedHero] = useState(null);
+            const [selectedHeroes, setSelectedHeroes] = useState([]); // array of Main Hero character IDs
+            const [selectedParticipants, setSelectedParticipants] = useState([]); // array of supporting participant character IDs
+            const [showParticipantPicker, setShowParticipantPicker] = useState(false);
             const [selectedTheme, setSelectedTheme] = useState(null);
             const [selectedTrackId, setSelectedTrackId] = useState('');
+
+            const toggleMainHero = (charId) => {
+                setSelectedHeroes(prev => {
+                    const exists = prev.includes(charId);
+                    if (exists) return prev.filter(id => id !== charId);
+                    // Remove from participants if promoted to Main Hero
+                    setSelectedParticipants(p => p.filter(id => id !== charId));
+                    return [...prev, charId];
+                });
+            };
+
+            const toggleParticipant = (charId) => {
+                if (selectedHeroes.includes(charId)) return;
+                setSelectedParticipants(prev =>
+                    prev.includes(charId) ? prev.filter(id => id !== charId) : [...prev, charId]
+                );
+            };
 
             // Themes
             const themes = [
@@ -1516,31 +1535,46 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
             };
 
             const handleForgeStory = async () => {
-                if (!selectedHero || !selectedTheme || !session?.user) return;
+                if (selectedHeroes.length === 0 || !selectedTheme || !session?.user) return;
                 setIsGenerating(true);
 
                 try {
-                    const hero = characters.find(c => c.id === selectedHero);
+                    const mainHeroList = selectedHeroes.map(id => characters.find(c => c.id === id)).filter(Boolean);
+                    const participantList = selectedParticipants.map(id => characters.find(c => c.id === id)).filter(Boolean);
+                    const hero = mainHeroList[0];
+                    if (!hero) throw new Error('Please select at least one Main Hero.');
+
                     const themeObj = themes.find(t => t.id === selectedTheme);
-                    const title = `${hero.name}'s ${themeObj.name} Adventure`;
+                    const heroNames = mainHeroList.map(h => h.name);
+                    const heroTitlePart = heroNames.length === 1
+                        ? heroNames[0]
+                        : (heroNames.length === 2 ? `${heroNames[0]} & ${heroNames[1]}` : `${heroNames.slice(0, -1).join(', ')} & ${heroNames[heroNames.length - 1]}`);
+                    const title = `${heroTitlePart}'s ${themeObj.name} Adventure`;
 
                     if (isGuest) {
+                        const crewLine = participantList.length > 0
+                            ? ` Joined by ${participantList.map(p => p.name).join(', ')}, they`
+                            : ` ${heroTitlePart}`;
                         const guestStory = {
                             id: 'guest-story-' + Math.random().toString(36).substring(2, 9),
                             created_at: new Date().toISOString(),
                             user_id: session.user.id,
                             character_id: hero.id,
+                            main_heroes: mainHeroList,
+                            participants: participantList,
                             title: title,
                             theme_id: themeObj.id,
                             hero: { ...hero, image: hero.avatar || (hero.images && hero.images[0]) || hero.emoji_icon || '✨' },
                             theme: themeObj,
                             date: new Date().toLocaleDateString(),
-                            content: `Once upon a time, ${hero.name}, known throughout the realm as "${hero.role || 'The Brave Explorer'}", stepped through the shimmering portal into the ${themeObj.name} realm!\n\nGuided by their special gift—"${hero.quirk || 'boundless imagination'}"—${hero.name} befriended loyal companions, solved magical riddles, and made the world a brighter, happier place.\n\nEvery family legend has a beginning, and this is only the first chapter of ${hero.name}'s endless adventures!`
+                            content: `Once upon a time, ${heroTitlePart} stepped through the shimmering portal into the ${themeObj.name} realm!\n\n${crewLine} solved magical riddles, discovered hidden wonders, and made the world a brighter, happier place.\n\nEvery family legend has a beginning, and this is only the first chapter of ${heroTitlePart}'s endless adventures!`
                         };
 
                         setStories(prev => [guestStory, ...prev]);
                         setCurrentView('archive');
-                        setSelectedHero(null);
+                        setSelectedHeroes([]);
+                        setSelectedParticipants([]);
+                        setShowParticipantPicker(false);
                         setSelectedTheme(null);
                         setSelectedTrackId('');
                         setIsGenerating(false);
@@ -1594,16 +1628,33 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         localStorage.setItem(`kintales_story_tracks_${session.user.id}`, JSON.stringify(localAssocs));
                     }
 
+                    // Persist full multi-hero cast & participants locally for story generation
+                    try {
+                        const castKey = `kintales_story_cast_${session.user.id}`;
+                        const castMap = JSON.parse(localStorage.getItem(castKey) || '{}');
+                        castMap[storyResult.id] = {
+                            main_hero_ids: selectedHeroes,
+                            participant_ids: selectedParticipants
+                        };
+                        localStorage.setItem(castKey, JSON.stringify(castMap));
+                    } catch (e) {
+                        console.warn('Could not cache story cast:', e);
+                    }
+
                     const newStory = {
                         ...storyResult,
-                        hero: { ...storyResult.character, image: storyResult.character?.emoji_icon || '✨' },
+                        hero: { ...storyResult.character, image: hero.avatar || hero.image || storyResult.character?.emoji_icon || '✨' },
+                        main_heroes: mainHeroList,
+                        participants: participantList,
                         theme: themeObj,
                         date: new Date(storyResult.created_at).toLocaleDateString()
                     };
 
                     setStories([newStory, ...stories]);
                     setCurrentView('archive');
-                    setSelectedHero(null);
+                    setSelectedHeroes([]);
+                    setSelectedParticipants([]);
+                    setShowParticipantPicker(false);
                     setSelectedTheme(null);
                     setSelectedTrackId('');
                 } catch (err) {
@@ -2573,51 +2624,129 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         {/* Left Side: Cast */}
                         <div className="space-y-8">
                             <div>
-                                <h2 className="text-2xl font-bold mb-4 flex items-center gap-2">
-                                    <span className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold text-white
-                        ${theme.accent}`}>1</span>
-                                    Choose Main Hero
-                                </h2>
-                                <div className="flex gap-4 overflow-x-auto pb-4">
-                                    {characters.map(c => (
-                                        <div key={c.id} onClick={() => setSelectedHero(c.id)}
-                                            className={`cursor-pointer transition-all flex flex-col items-center gap-2 min-w-[90px]
-                        ${selectedHero === c.id ? 'scale-110' : 'opacity-70 hover:opacity-100'}`}
-                                        >
-                                            <div className={`w-20 h-20 rounded-full border-4 overflow-hidden flex items-center justify-center text-4xl
-                            bg-slate-200 ${selectedHero === c.id ? (isNightMode ? 'border-cyan-400' : 'border-rose-400')
-                                                    : 'border-transparent'}`}>
-                                                {renderCharacterAvatar(c.image, c.name, 'w-full h-full object-cover', 'text-4xl')}
-                                            </div>
-                                            <span className="font-semibold text-sm">{c.name}</span>
-                                        </div>
-                                    ))}
+                                <div className="flex items-center justify-between mb-4">
+                                    <h2 className="text-2xl font-bold flex items-center gap-2">
+                                        <span className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold text-white
+                            ${theme.accent}`}>1</span>
+                                        Choose Main Hero{selectedHeroes.length > 1 ? 'es' : '(es)'}
+                                    </h2>
+                                    {selectedHeroes.length > 0 && (
+                                        <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${isNightMode ? 'bg-cyan-500/20 text-cyan-300' : 'bg-rose-100 text-rose-700'}`}>
+                                            {selectedHeroes.length} selected
+                                        </span>
+                                    )}
                                 </div>
+                                <div className="flex gap-4 overflow-x-auto py-2 px-1">
+                                    {characters.map(c => {
+                                        const isMainSelected = selectedHeroes.includes(c.id);
+                                        return (
+                                            <div key={c.id} onClick={() => toggleMainHero(c.id)}
+                                                className={`cursor-pointer transition-all flex flex-col items-center gap-2 min-w-[90px] select-none
+                            ${isMainSelected ? 'scale-105 opacity-100' : 'opacity-70 hover:opacity-100'}`}
+                                            >
+                                                <div className={`w-20 h-20 rounded-full border-4 overflow-hidden flex items-center justify-center text-4xl
+                                bg-slate-200 transition-all ${isMainSelected ? (isNightMode ? 'border-cyan-400 ring-2 ring-cyan-400/60 shadow-lg shadow-cyan-500/30' : 'border-rose-500 ring-2 ring-rose-400/60 shadow-lg shadow-rose-400/30')
+                                                        : 'border-transparent'}`}>
+                                                    {renderCharacterAvatar(c.image, c.name, 'w-full h-full object-cover', 'text-4xl')}
+                                                </div>
+                                                <span className={`font-semibold text-sm ${isMainSelected ? theme.accentText : ''}`}>{c.name}</span>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                                <p className={`text-xs mt-1 ${theme.textMuted}`}>Click or tap one or more heroes to star in the story.</p>
                             </div>
 
                             <div>
-                                <h2 className="text-2xl font-bold mb-4 flex items-center gap-2">
-                                    <span className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold text-white
-                        ${theme.accent}`}>2</span>
-                                    Gather the Crew
-                                </h2>
-                                <div className={`p-6 rounded-2xl border-2 border-dashed flex items-center justify-center cursor-pointer
-                    transition-colors ${isNightMode ? 'border-slate-700 hover:bg-slate-800'
-                                        : 'border-amber-200 hover:bg-white'}`}>
-                                    <div className="flex -space-x-4">
-                                        <div
-                                            className="w-12 h-12 rounded-full border-2 border-white bg-slate-100 flex items-center justify-center text-2xl z-20 shadow-sm">
-                                            🐕</div>
-                                        <div
-                                            className="w-12 h-12 rounded-full border-2 border-white bg-slate-100 flex items-center justify-center text-2xl z-10 shadow-sm">
-                                            🦎</div>
-                                        <div className={`w-12 h-12 rounded-full border-2 flex items-center justify-center shadow-sm z-0
-                            ${theme.accent} border-white`}>
-                                            <Users className="w-5 h-5 text-white" />
+                                <div className="flex items-center justify-between mb-4">
+                                    <h2 className="text-2xl font-bold flex items-center gap-2">
+                                        <span className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold text-white
+                            ${theme.accent}`}>2</span>
+                                        Gather the Crew
+                                    </h2>
+                                    {selectedParticipants.length > 0 && (
+                                        <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${isNightMode ? 'bg-purple-500/20 text-purple-300' : 'bg-amber-100 text-amber-800'}`}>
+                                            {selectedParticipants.length} added
+                                        </span>
+                                    )}
+                                </div>
+
+                                <div
+                                    onClick={() => setShowParticipantPicker(prev => !prev)}
+                                    className={`p-5 rounded-2xl border-2 border-dashed flex items-center justify-between cursor-pointer
+                        transition-colors ${isNightMode ? 'border-slate-700 hover:bg-slate-800'
+                                        : 'border-amber-200 hover:bg-white'}`}
+                                >
+                                    <div className="flex items-center">
+                                        <div className="flex -space-x-3">
+                                            {selectedParticipants.length > 0 ? (
+                                                selectedParticipants.slice(0, 4).map(pid => {
+                                                    const pChar = characters.find(c => c.id === pid);
+                                                    if (!pChar) return null;
+                                                    return (
+                                                        <div key={pid} className="w-11 h-11 rounded-full border-2 border-white bg-slate-200 overflow-hidden flex items-center justify-center text-xl shadow-sm">
+                                                            {renderCharacterAvatar(pChar.image, pChar.name, 'w-full h-full object-cover', 'text-xl')}
+                                                        </div>
+                                                    );
+                                                })
+                                            ) : (
+                                                <div className={`w-11 h-11 rounded-full border-2 flex items-center justify-center shadow-sm ${theme.accent} border-white`}>
+                                                    <Users className="w-5 h-5 text-white" />
+                                                </div>
+                                            )}
+                                        </div>
+                                        <div className="ml-4">
+                                            <span className="font-bold block">
+                                                {selectedParticipants.length > 0
+                                                    ? selectedParticipants.map(id => characters.find(c => c.id === id)?.name).filter(Boolean).join(', ')
+                                                    : 'Add Participants'}
+                                            </span>
+                                            <span className={`text-xs ${theme.textMuted}`}>
+                                                {showParticipantPicker ? 'Click to collapse crew picker' : 'Click to pick supporting characters from Hall of Heroes'}
+                                            </span>
                                         </div>
                                     </div>
-                                    <span className="ml-4 font-bold">Add Participants</span>
+                                    <ChevronRight className={`w-5 h-5 transition-transform ${showParticipantPicker ? 'rotate-90' : ''} ${theme.textMuted}`} />
                                 </div>
+
+                                {showParticipantPicker && (
+                                    <div className={`mt-3 p-4 rounded-2xl border space-y-3 ${theme.card}`}>
+                                        {characters.filter(c => !selectedHeroes.includes(c.id)).length === 0 ? (
+                                            <p className={`text-xs text-center py-2 ${theme.textMuted}`}>
+                                                {characters.length === 0
+                                                    ? 'No heroes created yet. Visit Hall of Heroes to add characters!'
+                                                    : 'All of your heroes are already selected as Main Heroes.'}
+                                            </p>
+                                        ) : (
+                                            <div className="flex flex-wrap gap-3">
+                                                {characters.filter(c => !selectedHeroes.includes(c.id)).map(c => {
+                                                    const isPart = selectedParticipants.includes(c.id);
+                                                    return (
+                                                        <button
+                                                            key={c.id}
+                                                            type="button"
+                                                            onClick={() => toggleParticipant(c.id)}
+                                                            className={`flex items-center gap-2.5 pr-3.5 pl-1.5 py-1.5 rounded-full border-2 transition-all select-none ${
+                                                                isPart
+                                                                    ? (isNightMode
+                                                                        ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200 shadow-sm'
+                                                                        : 'border-amber-500 bg-amber-100 text-amber-900 shadow-sm')
+                                                                    : (isNightMode
+                                                                        ? 'border-slate-700 hover:border-slate-500 text-slate-300'
+                                                                        : 'border-amber-200 hover:border-amber-400 text-slate-700')
+                                                            }`}
+                                                        >
+                                                            <div className="w-8 h-8 rounded-full overflow-hidden bg-slate-200 flex items-center justify-center text-base shrink-0">
+                                                                {renderCharacterAvatar(c.image, c.name, 'w-full h-full object-cover', 'text-base')}
+                                                            </div>
+                                                            <span className="text-xs font-bold">{c.name}</span>
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
                             </div>
                         </div>
 
@@ -2648,14 +2777,10 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                             <div className={`p-6 rounded-2xl border ${theme.card}`}>
                                 <h3 className="font-bold mb-4">Story Format</h3>
                                 <div className={`flex p-1 rounded-xl bg-black/5`}>
-                                    <button className={`flex-1 py-3 rounded-lg font-bold text-sm transition-all ${!isNightMode
-                                        ? 'bg-white shadow-sm text-rose-500' : 'text-slate-500 hover:text-slate-300'}`}>
+                                    <div className={`flex-1 py-3 rounded-lg font-bold text-sm text-center ${isNightMode
+                                        ? 'bg-slate-700 shadow-sm text-cyan-400' : 'bg-white shadow-sm text-rose-500'}`}>
                                         Storybook (Kids)
-                                    </button>
-                                    <button className={`flex-1 py-3 rounded-lg font-bold text-sm transition-all ${isNightMode
-                                        ? 'bg-slate-700 shadow-sm text-cyan-400' : 'text-slate-500 hover:text-slate-800'}`}>
-                                        Graphic Novel (Teens)
-                                    </button>
+                                    </div>
                                 </div>
                             </div>
 
@@ -2682,9 +2807,9 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                     {/* Fixed Bottom Action Bar */}
                     <div className={`fixed bottom-0 left-0 w-full p-4 border-t backdrop-blur-md flex justify-center z-50 ${isNightMode
                         ? 'bg-slate-900/80 border-slate-800' : 'bg-white/80 border-amber-200'}`}>
-                        <button onClick={handleForgeStory} disabled={!selectedHero || !selectedTheme || isGenerating} className={`px-12
+                        <button onClick={handleForgeStory} disabled={selectedHeroes.length === 0 || !selectedTheme || isGenerating} className={`px-12
             py-4 rounded-full text-xl font-bold shadow-lg transition-transform hover:scale-105 flex items-center gap-3
-            ${theme.accent} ${(selectedHero && selectedTheme && !isGenerating) ? 'opacity-100'
+            ${theme.accent} ${(selectedHeroes.length > 0 && selectedTheme && !isGenerating) ? 'opacity-100'
                                 : 'opacity-50 cursor-not-allowed'}`}>
                             {isGenerating ? (
                                 <>
