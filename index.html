@@ -1917,7 +1917,7 @@
                                                 <Sparkles className="w-5 h-5" /> Magical Portrait
                                             </h3>
                                             <p className={`text-xs ${theme.textMuted} mt-0.5`}>
-                                                {newHeroAvatar ? 'AI-generated Pixar 3D portrait · hover to enlarge' : 'Generate a 3D animated portrait from your reference photos and traits'}
+                                                {newHeroAvatar ? 'AI-generated Pixar 3D portrait · saved across sessions' : 'Generate a 3D animated portrait from your reference photos and traits'}
                                             </p>
                                         </div>
                                         {newHeroAvatar && !isGeneratingAvatar && (
@@ -1939,9 +1939,7 @@
                                                 <img
                                                     src={newHeroAvatar}
                                                     alt="Character Avatar"
-                                                    onMouseEnter={() => setHoveredRefImage(newHeroAvatar)}
-                                                    onMouseLeave={() => setHoveredRefImage(null)}
-                                                    className="w-full h-64 sm:h-72 object-contain bg-black/5 cursor-zoom-in"
+                                                    className="w-full h-64 sm:h-72 object-contain bg-black/5"
                                                 />
                                             ) : (
                                                 <div className={`w-full h-56 flex flex-col items-center justify-center gap-2 ${
