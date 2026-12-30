@@ -732,7 +732,9 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         }
 
                         const pixarStylingDirectives = 'modern Disney Pixar 3D animated feature film character design, stylized cartoon proportions, oversized expressive glossy eyes, warm friendly expression, volumetric rim lighting, soft studio key light, clean smooth pastel gradient background, Octane 3D render, Pixar character art, ultra-detailed fur or hair textures, masterpiece, high-end 3D CGI animation.';
-                        const selectedSessionAvatar = sessionGeneratedAvatars.find(a => a.id === selectedSessionAvatarId);
+                        const selectedRefUrl = selectedSessionAvatarId === 'primary-portrait'
+                            ? (newHeroAvatar && (newHeroAvatar.startsWith('http') || newHeroAvatar.startsWith('data:')) ? newHeroAvatar : null)
+                            : (sessionGeneratedAvatars.find(a => a.id === selectedSessionAvatarId)?.url || null);
                         const feedbackText = portraitFeedback.trim();
                         const likenessDirective = (uploadedImages && uploadedImages.length > 0)
                             ? 'faithful 3D animated cartoon likeness of the EXACT subject shown in the reference photo(s), strictly preserving their exact species (keep animal as animal, human as human — never turn a pet into a human or put a human face on an animal), exact fur or hair pattern, markings, eye color, ear shape, and cheerful expression, cleanly re-posed as a front-facing studio portrait,'
@@ -742,9 +744,9 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         let refImageToSend = (uploadedImages && uploadedImages.length > 0) ? uploadedImages[0] : null;
                         let refImagesToSend = (uploadedImages && uploadedImages.length > 0) ? uploadedImages.slice(0, 2) : null;
 
-                        if (selectedSessionAvatar) {
-                            refImageToSend = selectedSessionAvatar.url;
-                            refImagesToSend = [selectedSessionAvatar.url];
+                        if (selectedRefUrl) {
+                            refImageToSend = selectedRefUrl;
+                            refImagesToSend = [selectedRefUrl];
                             prompt = feedbackText
                                 ? `Edit and refine this exact 3D Pixar animated character portrait from the reference image. Keep the exact same character identity, species (human or animal), markings, and Pixar 3D art style, while applying these requested changes: ${feedbackText}. ${pixarStylingDirectives}`
                                 : `Create a fresh polished variation of this exact 3D Pixar animated character portrait from the reference image, keeping the exact same character identity, species (human or animal), markings, and Pixar 3D art style. ${pixarStylingDirectives}`;
@@ -806,8 +808,8 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                             setAvatarStatusMsg('📷 Reference photo preview ready (AI image generator offline)');
                             setTimeout(() => setAvatarStatusMsg(''), 4000);
                         } else {
-                            recordSessionAvatar(avatarDataUrl, 'flux2-klein-4b', selectedSessionAvatar ? feedbackText : '');
-                            setAvatarStatusMsg(selectedSessionAvatar ? '🎉 Refined portrait complete!' : '🎉 Pixar 3D portrait complete!');
+                            recordSessionAvatar(avatarDataUrl, 'flux2-klein-4b', selectedRefUrl ? feedbackText : '');
+                            setAvatarStatusMsg(selectedRefUrl ? '🎉 Refined portrait complete!' : '🎉 Pixar 3D portrait complete!');
                             setTimeout(() => setAvatarStatusMsg(''), 3000);
                         }
                     } catch (err) {
@@ -862,7 +864,9 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                     }
 
                     const pixarStylingDirectives = 'modern Disney Pixar 3D animated feature film character design, stylized cartoon proportions, oversized expressive glossy eyes, warm friendly expression, volumetric rim lighting, soft studio key light, clean smooth pastel gradient background, Octane 3D render, Pixar character art, ultra-detailed fur or hair textures, masterpiece, high-end 3D CGI animation.';
-                    const selectedSessionAvatar = sessionGeneratedAvatars.find(a => a.id === selectedSessionAvatarId);
+                    const selectedRefUrl = selectedSessionAvatarId === 'primary-portrait'
+                        ? (newHeroAvatar && (newHeroAvatar.startsWith('http') || newHeroAvatar.startsWith('data:')) ? newHeroAvatar : null)
+                        : (sessionGeneratedAvatars.find(a => a.id === selectedSessionAvatarId)?.url || null);
                     const feedbackText = portraitFeedback.trim();
                     const likenessDirective = (uploadedImages && uploadedImages.length > 0)
                         ? 'faithful 3D animated cartoon likeness of the EXACT subject shown in the reference photo(s), strictly preserving their exact species (keep animal as animal, human as human — never turn a pet into a human or put a human face on an animal), exact fur or hair pattern, markings, eye color, ear shape, and cheerful expression, cleanly re-posed as a front-facing studio portrait,'
@@ -872,9 +876,9 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                     let refImageToSend = (uploadedImages && uploadedImages.length > 0) ? uploadedImages[0] : null;
                     let refImagesToSend = (uploadedImages && uploadedImages.length > 0) ? uploadedImages.slice(0, 2) : null;
 
-                    if (selectedSessionAvatar) {
-                        refImageToSend = selectedSessionAvatar.url;
-                        refImagesToSend = [selectedSessionAvatar.url];
+                    if (selectedRefUrl) {
+                        refImageToSend = selectedRefUrl;
+                        refImagesToSend = [selectedRefUrl];
                         prompt = feedbackText
                             ? `Edit and refine this exact 3D Pixar animated character portrait from the reference image. Keep the exact same character identity, species (human or animal), markings, and Pixar 3D art style, while applying these requested changes: ${feedbackText}. ${pixarStylingDirectives}`
                             : `Create a fresh polished variation of this exact 3D Pixar animated character portrait from the reference image, keeping the exact same character identity, species (human or animal), markings, and Pixar 3D art style. ${pixarStylingDirectives}`;
@@ -907,7 +911,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                     // Capture info and trigger download (DEV mode only so regular users aren't prompted with debug files)
                     if (showDevWidgets) {
                         try {
-                            const captureText = `Hero Name: ${newHeroName}\nModel: ${selectedImageModel}\nRefining Session Portrait: ${selectedSessionAvatar ? 'Yes' : 'No'}\nFeedback: ${feedbackText || 'None'}\nAge: ${newHeroAge || 'N/A'}\nRole: ${newHeroRole || 'N/A'}\nQuirk: ${newHeroQuirk || 'N/A'}\nVisual Description (extracted from uploaded image): ${finalVisualDescription || 'None'}\n\nGenerated Pixar Prompt:\n${prompt}\n\nNegative Prompt:\n${negativePrompt}`;
+                            const captureText = `Hero Name: ${newHeroName}\nModel: ${selectedImageModel}\nRefining Selected Portrait: ${selectedRefUrl ? 'Yes' : 'No'}\nFeedback: ${feedbackText || 'None'}\nAge: ${newHeroAge || 'N/A'}\nRole: ${newHeroRole || 'N/A'}\nQuirk: ${newHeroQuirk || 'N/A'}\nVisual Description (extracted from uploaded image): ${finalVisualDescription || 'None'}\n\nGenerated Pixar Prompt:\n${prompt}\n\nNegative Prompt:\n${negativePrompt}`;
                             const blob = new Blob([captureText], { type: 'text/plain' });
                             const url = URL.createObjectURL(blob);
                             const a = document.createElement('a');
@@ -990,8 +994,8 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         setAvatarStatusMsg('⚠️ AI Image generator offline — showing reference photo preview');
                         setTimeout(() => setAvatarStatusMsg(''), 6000);
                     } else {
-                        recordSessionAvatar(imageUrl, activeModel, selectedSessionAvatar ? feedbackText : '');
-                        setAvatarStatusMsg(selectedSessionAvatar ? '🎉 Refined portrait complete!' : '🎉 Pixar 3D portrait complete!');
+                        recordSessionAvatar(imageUrl, activeModel, selectedRefUrl ? feedbackText : '');
+                        setAvatarStatusMsg(selectedRefUrl ? '🎉 Refined portrait complete!' : '🎉 Pixar 3D portrait complete!');
                         setTimeout(() => setAvatarStatusMsg(''), 3000);
                     }
                 } catch (err) {
@@ -2108,13 +2112,30 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
 
                                     {/* Portrait Preview + Generator Card */}
                                     <div className={`rounded-2xl border-2 overflow-hidden ${isNightMode ? 'border-slate-700 bg-slate-800/60' : 'border-amber-200 bg-amber-50/40'}`}>
-                                        {/* Avatar Preview */}
-                                        <div className="relative flex items-center justify-center" style={{minHeight:'220px'}}>
+                                        {/* Avatar Preview (click/tap to select or deselect primary portrait for feedback edits) */}
+                                        <div
+                                            onClick={() => {
+                                                if (!newHeroAvatar || isGeneratingAvatar) return;
+                                                if (selectedSessionAvatarId === 'primary-portrait') {
+                                                    setSelectedSessionAvatarId(null);
+                                                    setPortraitFeedback('');
+                                                } else {
+                                                    setSelectedSessionAvatarId('primary-portrait');
+                                                }
+                                            }}
+                                            title={newHeroAvatar ? (selectedSessionAvatarId === 'primary-portrait' ? 'Selected for feedback edits · click to deselect' : 'Click or tap to select primary portrait for feedback edits') : undefined}
+                                            className={`relative flex items-center justify-center transition-all ${newHeroAvatar ? 'cursor-pointer select-none' : ''} ${
+                                                selectedSessionAvatarId === 'primary-portrait'
+                                                    ? (isNightMode ? 'ring-4 ring-inset ring-cyan-400 bg-cyan-950/20' : 'ring-4 ring-inset ring-amber-500 bg-amber-100/40')
+                                                    : ''
+                                            }`}
+                                            style={{minHeight:'220px'}}
+                                        >
                                             {newHeroAvatar ? (
                                                 <img
                                                     src={newHeroAvatar}
                                                     alt="Character Avatar"
-                                                    className="w-full h-64 sm:h-72 object-contain bg-black/5"
+                                                    className="w-full h-64 sm:h-72 object-contain bg-black/5 pointer-events-none"
                                                 />
                                             ) : (
                                                 <div className={`w-full h-56 flex flex-col items-center justify-center gap-2 ${
@@ -2215,70 +2236,72 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                             )}
 
                                             {/* ─── Session Generated Portraits Single-Row Carousel & Iterative Refinement Feedback ─── */}
-                                            {sessionGeneratedAvatars.length > 0 && (
+                                            {(sessionGeneratedAvatars.length > 0 || selectedSessionAvatarId) && (
                                                 <div className={`pt-3 border-t space-y-2.5 ${isNightMode ? 'border-slate-700' : 'border-amber-200'}`}>
-                                                    <div className="relative flex items-center gap-1.5">
-                                                        {sessionGeneratedAvatars.length > 3 && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => sessionCarouselRef.current?.scrollBy({ left: -200, behavior: 'smooth' })}
-                                                                className={`shrink-0 p-1.5 rounded-full border transition-colors ${isNightMode ? 'border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-amber-300 bg-white text-slate-700 hover:bg-amber-50'}`}
-                                                                aria-label="Scroll portraits left"
-                                                            >
-                                                                <ChevronLeft className="w-4 h-4" />
-                                                            </button>
-                                                        )}
+                                                    {sessionGeneratedAvatars.length > 0 && (
+                                                        <div className="relative flex items-center gap-1.5">
+                                                            {sessionGeneratedAvatars.length > 3 && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => sessionCarouselRef.current?.scrollBy({ left: -200, behavior: 'smooth' })}
+                                                                    className={`shrink-0 p-1.5 rounded-full border transition-colors ${isNightMode ? 'border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-amber-300 bg-white text-slate-700 hover:bg-amber-50'}`}
+                                                                    aria-label="Scroll portraits left"
+                                                                >
+                                                                    <ChevronLeft className="w-4 h-4" />
+                                                                </button>
+                                                            )}
 
-                                                        <div
-                                                            ref={sessionCarouselRef}
-                                                            className="flex flex-nowrap gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth touch-pan-x py-1 px-0.5 flex-1"
-                                                            style={{ scrollbarWidth: 'none' }}
-                                                        >
-                                                            {sessionGeneratedAvatars.map((item) => {
-                                                                const isSelected = item.id === selectedSessionAvatarId;
-                                                                return (
-                                                                    <button
-                                                                        key={item.id}
-                                                                        type="button"
-                                                                        onMouseEnter={() => setHoveredRefImage(item.url)}
-                                                                        onMouseLeave={() => setHoveredRefImage(null)}
-                                                                        onClick={() => {
-                                                                            if (isSelected) {
-                                                                                setSelectedSessionAvatarId(null);
-                                                                                setPortraitFeedback('');
-                                                                            } else {
-                                                                                setSelectedSessionAvatarId(item.id);
-                                                                                setNewHeroAvatar(item.url);
-                                                                            }
-                                                                        }}
-                                                                        title={isSelected ? 'Tap or click to deselect (next regenerate will use original photos)' : 'Tap or click to select for preview, feedback, or saving'}
-                                                                        className={`shrink-0 w-20 h-20 rounded-xl overflow-hidden snap-start transition-all focus:outline-none select-none cursor-zoom-in ${
-                                                                            isSelected
-                                                                                ? (isNightMode
-                                                                                    ? 'border-[3px] border-cyan-400 ring-2 ring-cyan-400/70 shadow-lg shadow-cyan-500/30 scale-105 opacity-100'
-                                                                                    : 'border-[3px] border-amber-500 ring-2 ring-amber-400/70 shadow-lg shadow-amber-500/30 scale-105 opacity-100')
-                                                                                : (isNightMode
-                                                                                    ? 'border-2 border-slate-700 opacity-70 hover:opacity-100'
-                                                                                    : 'border-2 border-amber-200/80 opacity-75 hover:opacity-100')
-                                                                        }`}
-                                                                    >
-                                                                        <img src={item.url} alt="Generated portrait" className="w-full h-full object-cover pointer-events-none" />
-                                                                    </button>
-                                                                );
-                                                            })}
+                                                            <div
+                                                                ref={sessionCarouselRef}
+                                                                className="flex flex-nowrap gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth touch-pan-x py-1 px-0.5 flex-1"
+                                                                style={{ scrollbarWidth: 'none' }}
+                                                            >
+                                                                {sessionGeneratedAvatars.map((item) => {
+                                                                    const isSelected = item.id === selectedSessionAvatarId;
+                                                                    return (
+                                                                        <button
+                                                                            key={item.id}
+                                                                            type="button"
+                                                                            onMouseEnter={() => setHoveredRefImage(item.url)}
+                                                                            onMouseLeave={() => setHoveredRefImage(null)}
+                                                                            onClick={() => {
+                                                                                if (isSelected) {
+                                                                                    setSelectedSessionAvatarId(null);
+                                                                                    setPortraitFeedback('');
+                                                                                } else {
+                                                                                    setSelectedSessionAvatarId(item.id);
+                                                                                    setNewHeroAvatar(item.url);
+                                                                                }
+                                                                            }}
+                                                                            title={isSelected ? 'Tap or click to deselect (next regenerate will use original photos)' : 'Tap or click to select for preview, feedback, or saving'}
+                                                                            className={`shrink-0 w-20 h-20 rounded-xl overflow-hidden snap-start transition-all focus:outline-none select-none cursor-zoom-in ${
+                                                                                isSelected
+                                                                                    ? (isNightMode
+                                                                                        ? 'border-[3px] border-cyan-400 ring-2 ring-cyan-400/70 shadow-lg shadow-cyan-500/30 scale-105 opacity-100'
+                                                                                        : 'border-[3px] border-amber-500 ring-2 ring-amber-400/70 shadow-lg shadow-amber-500/30 scale-105 opacity-100')
+                                                                                    : (isNightMode
+                                                                                        ? 'border-2 border-slate-700 opacity-70 hover:opacity-100'
+                                                                                        : 'border-2 border-amber-200/80 opacity-75 hover:opacity-100')
+                                                                            }`}
+                                                                        >
+                                                                            <img src={item.url} alt="Generated portrait" className="w-full h-full object-cover pointer-events-none" />
+                                                                        </button>
+                                                                    );
+                                                                })}
+                                                            </div>
+
+                                                            {sessionGeneratedAvatars.length > 3 && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => sessionCarouselRef.current?.scrollBy({ left: 200, behavior: 'smooth' })}
+                                                                    className={`shrink-0 p-1.5 rounded-full border transition-colors ${isNightMode ? 'border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-amber-300 bg-white text-slate-700 hover:bg-amber-50'}`}
+                                                                    aria-label="Scroll portraits right"
+                                                                >
+                                                                    <ChevronRight className="w-4 h-4" />
+                                                                </button>
+                                                            )}
                                                         </div>
-
-                                                        {sessionGeneratedAvatars.length > 3 && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => sessionCarouselRef.current?.scrollBy({ left: 200, behavior: 'smooth' })}
-                                                                className={`shrink-0 p-1.5 rounded-full border transition-colors ${isNightMode ? 'border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-amber-300 bg-white text-slate-700 hover:bg-amber-50'}`}
-                                                                aria-label="Scroll portraits right"
-                                                            >
-                                                                <ChevronRight className="w-4 h-4" />
-                                                            </button>
-                                                        )}
-                                                    </div>
+                                                    )}
 
                                                     {selectedSessionAvatarId && (
                                                         <div className={`p-3 rounded-xl border ${isNightMode ? 'bg-slate-900/70 border-cyan-500/40' : 'bg-amber-50/90 border-amber-300'}`}>
