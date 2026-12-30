@@ -1,0 +1,21 @@
+A single full-body 3D animated character render of the exact character {{HERO_NAME}} shown in the reference portrait, rendered in the charming, theatrical Disney Pixar 3D animation style of KinTales.
+
+TARGET VIEW — {{TARGET_VIEW_LABEL}}:
+Generate ONE solitary full-body view only (NOT a grid, collage, or multi-view sheet):
+- {{TARGET_VIEW_DIRECTIVE}}
+
+CAMERA & FRAMING:
+- One solitary full-body figure only, centered vertically and horizontally on the canvas with generous empty margin above the head/ears and below the feet/paws.
+- Eye-level orthographic view with a flat, neutral perspective (no wide-angle distortion, no low or high camera tilt).
+- Consistent full-body scale so the character fills roughly 75-80% of the frame height in vertical 3:4 portrait framing.
+
+STYLE (KINTALES PIXAR 3D):
+Modern Disney Pixar 3D animated feature film character design, stylized cartoon proportions, oversized expressive glossy eyes, warm friendly expression, soft subsurface scattering, ultra-detailed fur or hair textures, soft studio key light, gentle volumetric rim lighting, Octane 3D render, masterpiece high-end 3D CGI animation.
+
+CHARACTER DETAILS TO PRESERVE FROM REFERENCE:
+- Hero Name: {{HERO_NAME}}
+- Visual & Trait Details: {{CHARACTER_DETAILS}}
+- Strictly preserve the exact species (keep animal as animal, human as human — never turn a pet into a human or put a human face on an animal), exact facial structure, fur or hair pattern, markings, eye color, ear shape, proportions, outfit/collar, and accessories from the reference portrait as closely as possible.
+
+EXCLUSIONS & CLEAN BACKGROUND:
+Plain, solid, clean warm off-white / soft pastel studio background only (no scenery, no ground props, and no heavy cast shadows). Single character only — do not create a character sheet, collage, split screen, grid, or multiple views in one frame. No text, no labels, no titles, no alignment lines, no borders, and no color swatches.
