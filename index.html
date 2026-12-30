@@ -301,6 +301,24 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
             const [showParticipantPicker, setShowParticipantPicker] = useState(false);
             const [selectedTheme, setSelectedTheme] = useState(null);
             const [selectedTrackId, setSelectedTrackId] = useState('');
+            const [storyIdea, setStoryIdea] = useState('');
+            const [storyPageCount, setStoryPageCount] = useState(4);
+            const [selectedLlmModel, setSelectedLlmModel] = useState('Qwen2.5-72B-Instruct-8bit');
+            const [forgeStatusMsg, setForgeStatusMsg] = useState('');
+            const [readingStory, setReadingStory] = useState(null);
+            const [readerPageIdx, setReaderPageIdx] = useState(0);
+
+            useEffect(() => {
+                if (!readingStory) return;
+                const onKey = (e) => {
+                    const total = (readingStory.pages || []).length;
+                    if (e.key === 'Escape') setReadingStory(null);
+                    else if (e.key === 'ArrowRight' && readerPageIdx < total - 1) setReaderPageIdx(p => p + 1);
+                    else if (e.key === 'ArrowLeft' && readerPageIdx > 0) setReaderPageIdx(p => p - 1);
+                };
+                window.addEventListener('keydown', onKey);
+                return () => window.removeEventListener('keydown', onKey);
+            }, [readingStory, readerPageIdx]);
 
             const toggleMainHero = (charId) => {
                 setSelectedHeroes(prev => {
@@ -362,6 +380,8 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         const localAvatars = JSON.parse(localAvatarsStr);
                         const localTurnaroundsStr = localStorage.getItem(`kintales_hero_turnarounds_${session.user.id}`) || '{}';
                         const localTurnarounds = JSON.parse(localTurnaroundsStr);
+                        const localStoryPagesStr = localStorage.getItem(`kintales_story_pages_${session.user.id}`) || '{}';
+                        const localStoryPages = JSON.parse(localStoryPagesStr);
 
                         const mappedChars = charsResponse.data.map(c => ({
                             ...c,
@@ -376,15 +396,21 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                             turnarounds: localTurnarounds[c.id] || []
                         }));
 
-                        const mappedStories = storiesResponse.data.map(s => ({
-                            ...s,
-                            hero: {
-                                ...s.character,
-                                image: localAvatars[s.character?.id] || s.character?.emoji_icon || '✨'
-                            },
-                            theme: themes.find(t => t.id === s.theme_id) || themes[0],
-                            date: new Date(s.created_at).toLocaleDateString()
-                        }));
+                        const mappedStories = storiesResponse.data.map(s => {
+                            const savedBook = localStoryPages[s.id] || {};
+                            return {
+                                ...s,
+                                subtitle: savedBook.subtitle || '',
+                                pages: savedBook.pages || [],
+                                llm_model: savedBook.llm_model || '',
+                                hero: {
+                                    ...s.character,
+                                    image: localAvatars[s.character?.id] || s.character?.emoji_icon || '✨'
+                                },
+                                theme: themes.find(t => t.id === s.theme_id) || themes[0],
+                                date: new Date(s.created_at).toLocaleDateString()
+                            };
+                        });
 
                         setCharacters(mappedChars);
                         setStories(mappedStories);
@@ -1537,6 +1563,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
             const handleForgeStory = async () => {
                 if (selectedHeroes.length === 0 || !selectedTheme || !session?.user) return;
                 setIsGenerating(true);
+                setForgeStatusMsg('✍️ Writing your story with local oMLX AI & illustrating pages on DGX Sparks...');
 
                 try {
                     const mainHeroList = selectedHeroes.map(id => characters.find(c => c.id === id)).filter(Boolean);
@@ -1545,16 +1572,57 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                     if (!hero) throw new Error('Please select at least one Main Hero.');
 
                     const themeObj = themes.find(t => t.id === selectedTheme);
+                    const trackObj = tracks.find(t => t.id === selectedTrackId);
                     const heroNames = mainHeroList.map(h => h.name);
                     const heroTitlePart = heroNames.length === 1
                         ? heroNames[0]
                         : (heroNames.length === 2 ? `${heroNames[0]} & ${heroNames[1]}` : `${heroNames.slice(0, -1).join(', ')} & ${heroNames[heroNames.length - 1]}`);
-                    const title = `${heroTitlePart}'s ${themeObj.name} Adventure`;
+                    const fallbackTitle = `${heroTitlePart}'s ${themeObj.name} Adventure`;
+
+                    // 1. Call local KinTales backend /api/forge-story (oMLX LLM + Dual DGX Spark FLUX.2-klein-4B)
+                    const backendUrl = window.KINTALES_CONFIG?.BACKEND_URL || 'http://localhost:8001';
+                    const activeImgModel = showDevWidgets ? selectedImageModel : 'flux2-klein-4b';
+                    const activeLlmModel = showDevWidgets ? selectedLlmModel : 'Qwen2.5-72B-Instruct-8bit';
+                    const pagesToGen = showDevWidgets ? storyPageCount : 4;
+
+                    const serializeChar = (c) => ({
+                        name: c.name,
+                        role: c.role || '',
+                        age: String(c.age || ''),
+                        quirk: c.quirk || '',
+                        visual_description: c.visual_description || '',
+                        avatar: (c.avatar && (c.avatar.startsWith('http') || c.avatar.startsWith('data:')))
+                            ? c.avatar
+                            : (c.image && (c.image.startsWith('http') || c.image.startsWith('data:')) ? c.image : null),
+                        turnarounds: c.turnarounds || []
+                    });
+
+                    let forged = null;
+                    const forgeRes = await fetch(`${backendUrl}/api/forge-story`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            main_heroes: mainHeroList.map(serializeChar),
+                            participants: participantList.map(serializeChar),
+                            theme_name: themeObj.name,
+                            track_name: trackObj?.name || null,
+                            story_idea: storyIdea.trim() || null,
+                            num_pages: pagesToGen,
+                            llm_model: activeLlmModel,
+                            image_model: activeImgModel
+                        })
+                    });
+
+                    if (!forgeRes.ok) {
+                        const errTxt = await forgeRes.text();
+                        throw new Error(`Story Forge API error (${forgeRes.status}): ${errTxt.slice(0, 200)}`);
+                    }
+                    forged = await forgeRes.json();
+                    const title = forged.title || fallbackTitle;
+                    const subtitle = forged.subtitle || `A KinTales ${themeObj.name} Storybook`;
+                    const forgedPages = forged.pages || [];
 
                     if (isGuest) {
-                        const crewLine = participantList.length > 0
-                            ? ` Joined by ${participantList.map(p => p.name).join(', ')}, they`
-                            : ` ${heroTitlePart}`;
                         const guestStory = {
                             id: 'guest-story-' + Math.random().toString(36).substring(2, 9),
                             created_at: new Date().toISOString(),
@@ -1563,25 +1631,29 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                             main_heroes: mainHeroList,
                             participants: participantList,
                             title: title,
+                            subtitle: subtitle,
+                            pages: forgedPages,
+                            llm_model: forged.llm_model || activeLlmModel,
                             theme_id: themeObj.id,
                             hero: { ...hero, image: hero.avatar || (hero.images && hero.images[0]) || hero.emoji_icon || '✨' },
                             theme: themeObj,
-                            date: new Date().toLocaleDateString(),
-                            content: `Once upon a time, ${heroTitlePart} stepped through the shimmering portal into the ${themeObj.name} realm!\n\n${crewLine} solved magical riddles, discovered hidden wonders, and made the world a brighter, happier place.\n\nEvery family legend has a beginning, and this is only the first chapter of ${heroTitlePart}'s endless adventures!`
+                            date: new Date().toLocaleDateString()
                         };
 
                         setStories(prev => [guestStory, ...prev]);
+                        setReadingStory(guestStory);
+                        setReaderPageIdx(0);
                         setCurrentView('archive');
                         setSelectedHeroes([]);
                         setSelectedParticipants([]);
                         setShowParticipantPicker(false);
                         setSelectedTheme(null);
                         setSelectedTrackId('');
-                        setIsGenerating(false);
+                        setStoryIdea('');
                         return;
                     }
 
-                    // Attempt to insert with track_id
+                    // 2. Save story record to Supabase
                     let storyResult;
                     try {
                         const insertPayload = {
@@ -1590,28 +1662,23 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                             title: title,
                             theme_id: themeObj.id
                         };
-                        
                         if (selectedTrackId && !selectedTrackId.startsWith('default-') && !selectedTrackId.startsWith('local-')) {
                             insertPayload.track_id = selectedTrackId;
                         }
-
                         const { data, error } = await supabase.from('stories').insert(insertPayload).select('*, character:characters(*)').single();
                         if (error) throw error;
                         storyResult = data;
                     } catch (supabaseErr) {
-                        console.warn("Inserting story with track_id failed (likely database column does not exist yet). Retrying without track_id:", supabaseErr);
-                        // Retry inserting without track_id
+                        console.warn("Inserting story with track_id failed, retrying without track_id:", supabaseErr);
                         const { data, error } = await supabase.from('stories').insert({
                             user_id: session.user.id,
                             character_id: hero.id,
                             title: title,
                             theme_id: themeObj.id
                         }).select('*, character:characters(*)').single();
-
                         if (error) throw error;
                         storyResult = data;
 
-                        // Save the story-to-track association in localStorage fallback if a track was selected
                         if (selectedTrackId) {
                             const localAssocStr = localStorage.getItem(`kintales_story_tracks_${session.user.id}`) || '{}';
                             const localAssocs = JSON.parse(localAssocStr);
@@ -1620,7 +1687,6 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         }
                     }
 
-                    // Save local association for default/local tracks
                     if (selectedTrackId && (selectedTrackId.startsWith('default-') || selectedTrackId.startsWith('local-'))) {
                         const localAssocStr = localStorage.getItem(`kintales_story_tracks_${session.user.id}`) || '{}';
                         const localAssocs = JSON.parse(localAssocStr);
@@ -1628,21 +1694,27 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         localStorage.setItem(`kintales_story_tracks_${session.user.id}`, JSON.stringify(localAssocs));
                     }
 
-                    // Persist full multi-hero cast & participants locally for story generation
+                    // Persist generated pages & cast locally so stories stay readable across reloads
                     try {
-                        const castKey = `kintales_story_cast_${session.user.id}`;
-                        const castMap = JSON.parse(localStorage.getItem(castKey) || '{}');
-                        castMap[storyResult.id] = {
+                        const pagesKey = `kintales_story_pages_${session.user.id}`;
+                        const pagesMap = JSON.parse(localStorage.getItem(pagesKey) || '{}');
+                        pagesMap[storyResult.id] = {
+                            subtitle,
+                            pages: forgedPages,
+                            llm_model: forged.llm_model || activeLlmModel,
                             main_hero_ids: selectedHeroes,
                             participant_ids: selectedParticipants
                         };
-                        localStorage.setItem(castKey, JSON.stringify(castMap));
+                        localStorage.setItem(pagesKey, JSON.stringify(pagesMap));
                     } catch (e) {
-                        console.warn('Could not cache story cast:', e);
+                        console.warn('Could not cache story pages:', e);
                     }
 
                     const newStory = {
                         ...storyResult,
+                        subtitle,
+                        pages: forgedPages,
+                        llm_model: forged.llm_model || activeLlmModel,
                         hero: { ...storyResult.character, image: hero.avatar || hero.image || storyResult.character?.emoji_icon || '✨' },
                         main_heroes: mainHeroList,
                         participants: participantList,
@@ -1651,17 +1723,21 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                     };
 
                     setStories([newStory, ...stories]);
+                    setReadingStory(newStory);
+                    setReaderPageIdx(0);
                     setCurrentView('archive');
                     setSelectedHeroes([]);
                     setSelectedParticipants([]);
                     setShowParticipantPicker(false);
                     setSelectedTheme(null);
                     setSelectedTrackId('');
+                    setStoryIdea('');
                 } catch (err) {
                     console.error("Error forging story:", err);
                     alert("Failed to forge story: " + err.message);
                 } finally {
                     setIsGenerating(false);
+                    setForgeStatusMsg('');
                 }
             };
 
@@ -2784,6 +2860,58 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                 </div>
                             </div>
 
+                            {/* Story Idea / Twist (Optional) */}
+                            <div className={`p-6 rounded-2xl border ${theme.card}`}>
+                                <h3 className="font-bold mb-2 flex items-center gap-2">
+                                    <Wand2 className="w-5 h-5" /> Story Idea / Twist (Optional)
+                                </h3>
+                                <textarea
+                                    value={storyIdea}
+                                    onChange={(e) => setStoryIdea(e.target.value)}
+                                    placeholder="e.g., They discover a glowing golden compass hidden under the porch that opens a secret starlight bridge..."
+                                    className={`w-full p-3 text-sm rounded-xl border bg-transparent focus:outline-none focus:ring-2 focus:ring-cyan-500 min-h-[75px] ${isNightMode ? 'border-slate-700 text-slate-100 placeholder-slate-500' : 'border-amber-200 text-slate-800 placeholder-slate-400'}`}
+                                />
+                            </div>
+
+                            {/* DEV WIDGET: Local oMLX Story Engine Controls */}
+                            {showDevWidgets && (
+                                <div className={`rounded-2xl border-2 border-dashed p-4 space-y-3 ${isNightMode ? 'border-fuchsia-400/80 bg-fuchsia-950/30' : 'border-fuchsia-500/80 bg-fuchsia-50/80'}`}>
+                                    <div className="flex items-center gap-2">
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-fuchsia-600 text-white font-mono text-[10px] font-bold tracking-wider uppercase">
+                                            <Cpu className="w-3 h-3" /> DEV
+                                        </span>
+                                        <span className={`text-xs font-bold uppercase tracking-wider font-mono ${isNightMode ? 'text-fuchsia-300' : 'text-fuchsia-800'}`}>
+                                            Local oMLX Story Engine
+                                        </span>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label className={`block text-[10px] font-mono uppercase mb-1 ${isNightMode ? 'text-fuchsia-300' : 'text-fuchsia-800'}`}>Story LLM (oMLX)</label>
+                                            <select
+                                                value={selectedLlmModel}
+                                                onChange={(e) => setSelectedLlmModel(e.target.value)}
+                                                className={`w-full p-2 text-xs font-mono rounded-lg border ${isNightMode ? 'bg-slate-900 border-fuchsia-500/50 text-fuchsia-100' : 'bg-white border-fuchsia-300 text-slate-800'}`}
+                                            >
+                                                <option value="Qwen2.5-72B-Instruct-8bit">Qwen2.5-72B-Instruct-8bit</option>
+                                                <option value="Llama-3.3-70B-Instruct-8bit">Llama-3.3-70B-Instruct-8bit</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className={`block text-[10px] font-mono uppercase mb-1 ${isNightMode ? 'text-fuchsia-300' : 'text-fuchsia-800'}`}>Illustrated Pages</label>
+                                            <select
+                                                value={storyPageCount}
+                                                onChange={(e) => setStoryPageCount(Number(e.target.value))}
+                                                className={`w-full p-2 text-xs font-mono rounded-lg border ${isNightMode ? 'bg-slate-900 border-fuchsia-500/50 text-fuchsia-100' : 'bg-white border-fuchsia-300 text-slate-800'}`}
+                                            >
+                                                <option value={4}>4 Pages (~25s)</option>
+                                                <option value={6}>6 Pages (~35s)</option>
+                                                <option value={8}>8 Pages (~45s)</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
                             {/* Adventure Track Selection */}
                             <div className={`p-6 rounded-2xl border ${theme.card}`}>
                                 <h3 className="font-bold mb-4 flex items-center gap-2">
@@ -2805,8 +2933,13 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                     </div>
 
                     {/* Fixed Bottom Action Bar */}
-                    <div className={`fixed bottom-0 left-0 w-full p-4 border-t backdrop-blur-md flex justify-center z-50 ${isNightMode
-                        ? 'bg-slate-900/80 border-slate-800' : 'bg-white/80 border-amber-200'}`}>
+                    <div className={`fixed bottom-0 left-0 w-full p-4 border-t backdrop-blur-md flex flex-col items-center gap-2 z-50 ${isNightMode
+                        ? 'bg-slate-900/90 border-slate-800' : 'bg-white/90 border-amber-200'}`}>
+                        {isGenerating && forgeStatusMsg && (
+                            <p className={`text-xs font-semibold animate-pulse ${isNightMode ? 'text-cyan-300' : 'text-rose-600'}`}>
+                                {forgeStatusMsg}
+                            </p>
+                        )}
                         <button onClick={handleForgeStory} disabled={selectedHeroes.length === 0 || !selectedTheme || isGenerating} className={`px-12
             py-4 rounded-full text-xl font-bold shadow-lg transition-transform hover:scale-105 flex items-center gap-3
             ${theme.accent} ${(selectedHeroes.length > 0 && selectedTheme && !isGenerating) ? 'opacity-100'
@@ -2853,29 +2986,153 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         </div>
                     ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                            {stories.map(story => (
-                                <div key={story.id} className={`rounded-3xl border-2 overflow-hidden transition-all hover:scale-[1.02]
-            cursor-pointer ${theme.card} hover:border-cyan-500`}>
-                                    <div className={`h-40 bg-gradient-to-br ${story.theme.color} p-6 flex items-end justify-between relative
-                overflow-hidden`}>
-                                        <div className="absolute top-4 right-4 text-6xl opacity-20">{story.theme.icon}</div>
-                                        <div
-                                            className="w-16 h-16 rounded-full bg-white border-4 border-white overflow-hidden flex items-center justify-center text-3xl shadow-lg relative z-10">
-                                            {renderCharacterAvatar(story.hero.image, story.hero.name, 'w-full h-full object-cover', 'text-3xl')}
+                            {stories.map(story => {
+                                const coverImg = story.pages && story.pages[0]?.image_url;
+                                return (
+                                    <div
+                                        key={story.id}
+                                        onClick={() => { setReadingStory(story); setReaderPageIdx(0); }}
+                                        className={`rounded-3xl border-2 overflow-hidden transition-all hover:scale-[1.02] cursor-pointer ${theme.card} hover:border-cyan-500`}
+                                    >
+                                        <div className={`h-44 bg-gradient-to-br ${story.theme.color} p-6 flex items-end justify-between relative overflow-hidden`}>
+                                            {coverImg && (
+                                                <img src={coverImg} alt={story.title} className="absolute inset-0 w-full h-full object-cover" />
+                                            )}
+                                            <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
+                                            {!coverImg && <div className="absolute top-4 right-4 text-6xl opacity-20">{story.theme.icon}</div>}
+                                            <div className="w-14 h-14 rounded-full bg-white border-4 border-white overflow-hidden flex items-center justify-center text-2xl shadow-lg relative z-10">
+                                                {renderCharacterAvatar(story.hero.image, story.hero.name, 'w-full h-full object-cover', 'text-2xl')}
+                                            </div>
+                                            {story.pages && story.pages.length > 0 && (
+                                                <span className="relative z-10 text-[11px] font-bold px-2.5 py-1 rounded-full bg-black/60 text-white backdrop-blur-sm">
+                                                    {story.pages.length} Pages
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="p-6">
+                                            <h3 className="text-xl font-bold mb-1 line-clamp-2">{story.title}</h3>
+                                            <p className={`text-xs mb-4 ${theme.textMuted}`}>Forged on {story.date}</p>
+                                            <button className={`w-full py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors ${theme.accent}`}>
+                                                <BookOpen className="w-4 h-4" /> Read Story
+                                            </button>
                                         </div>
                                     </div>
-                                    <div className="p-6">
-                                        <h3 className="text-xl font-bold mb-2">{story.title}</h3>
-                                        <p className={`text-sm mb-4 ${theme.textMuted}`}>Forged on {story.date}</p>
-                                        <button className={`w-full py-2 rounded-lg font-bold flex items-center justify-center gap-2 bg-slate-100
-                    text-slate-800 hover:bg-slate-200 transition-colors`}>
-                                            <BookOpen className="w-4 h-4" /> Read Story
-                                        </button>
-                                    </div>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     )}
+
+                    {/* ─── Illustrated Storybook Reader Modal ─── */}
+                    {readingStory && (() => {
+                        const pages = readingStory.pages || [];
+                        const currentPage = pages[readerPageIdx];
+                        return (
+                            <div
+                                className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
+                                onClick={() => setReadingStory(null)}
+                            >
+                                <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    className={`w-full max-w-4xl max-h-[92vh] rounded-3xl border-2 overflow-hidden flex flex-col shadow-2xl ${isNightMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-amber-50 border-amber-200 text-slate-800'}`}
+                                >
+                                    {/* Reader Header */}
+                                    <div className={`px-6 py-4 border-b flex items-center justify-between gap-4 ${isNightMode ? 'border-slate-800 bg-slate-950/60' : 'border-amber-200 bg-white/80'}`}>
+                                        <div>
+                                            <h2 className={`text-xl sm:text-2xl font-bold ${isNightMode ? 'font-sans' : 'font-serif'}`}>
+                                                {readingStory.title}
+                                            </h2>
+                                            {readingStory.subtitle && (
+                                                <p className={`text-xs ${theme.textMuted}`}>{readingStory.subtitle}</p>
+                                            )}
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setReadingStory(null)}
+                                            className="p-2 rounded-full hover:bg-black/10 transition-colors"
+                                            aria-label="Close storybook"
+                                        >
+                                            <X className="w-5 h-5" />
+                                        </button>
+                                    </div>
+
+                                    {/* Reader Body */}
+                                    <div className="flex-1 overflow-y-auto p-6">
+                                        {pages.length === 0 ? (
+                                            <div className="text-center py-12 space-y-3">
+                                                <BookOpen className={`w-12 h-12 mx-auto ${theme.textMuted}`} />
+                                                <p className="font-bold text-lg">Legacy Story Record</p>
+                                                <p className={`text-sm max-w-md mx-auto ${theme.textMuted}`}>
+                                                    {readingStory.content || 'This story was created before AI Story Forging was wired. Forge a new adventure to generate full illustrated pages!'}
+                                                </p>
+                                            </div>
+                                        ) : (
+                                            <div className="space-y-5">
+                                                {currentPage?.image_url && (
+                                                    <div className={`rounded-2xl overflow-hidden border-2 shadow-lg ${isNightMode ? 'border-slate-700 bg-slate-950' : 'border-amber-200 bg-white'}`}>
+                                                        <img
+                                                            src={currentPage.image_url}
+                                                            alt={currentPage.heading || `Page ${readerPageIdx + 1}`}
+                                                            className="w-full max-h-[50vh] object-contain mx-auto bg-black/5"
+                                                        />
+                                                    </div>
+                                                )}
+                                                <div className={`p-5 rounded-2xl border ${isNightMode ? 'bg-slate-800/70 border-slate-700' : 'bg-white border-amber-200'}`}>
+                                                    <div className="flex items-center justify-between mb-2">
+                                                        <span className={`text-xs font-bold uppercase tracking-wider ${theme.accentText}`}>
+                                                            Page {readerPageIdx + 1} of {pages.length} · {currentPage?.heading || ''}
+                                                        </span>
+                                                        {showDevWidgets && currentPage?.node && (
+                                                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-fuchsia-600/20 text-fuchsia-400">
+                                                                DEV · {currentPage.node} {currentPage.duration_ms ? `(${(currentPage.duration_ms / 1000).toFixed(1)}s)` : ''}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <p className={`text-base sm:text-lg leading-relaxed ${isNightMode ? 'font-sans text-slate-200' : 'font-serif text-slate-800'}`}>
+                                                        {currentPage?.text}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Reader Footer Navigation */}
+                                    {pages.length > 0 && (
+                                        <div className={`px-6 py-4 border-t flex items-center justify-between gap-4 ${isNightMode ? 'border-slate-800 bg-slate-950/60' : 'border-amber-200 bg-white/80'}`}>
+                                            <button
+                                                type="button"
+                                                disabled={readerPageIdx === 0}
+                                                onClick={() => setReaderPageIdx(p => Math.max(0, p - 1))}
+                                                className={`px-4 py-2 rounded-full font-bold text-sm flex items-center gap-1.5 border-2 transition-all disabled:opacity-35 ${isNightMode ? 'border-slate-700 hover:bg-slate-800' : 'border-amber-300 hover:bg-amber-100'}`}
+                                            >
+                                                <ChevronLeft className="w-4 h-4" /> Previous
+                                            </button>
+
+                                            <div className="flex items-center gap-2">
+                                                {pages.map((_, idx) => (
+                                                    <button
+                                                        key={idx}
+                                                        type="button"
+                                                        onClick={() => setReaderPageIdx(idx)}
+                                                        className={`h-2.5 rounded-full transition-all ${idx === readerPageIdx ? (isNightMode ? 'w-7 bg-cyan-400' : 'w-7 bg-rose-500') : (isNightMode ? 'w-2.5 bg-slate-700 hover:bg-slate-500' : 'w-2.5 bg-amber-300 hover:bg-amber-400')}`}
+                                                        aria-label={`Go to page ${idx + 1}`}
+                                                    />
+                                                ))}
+                                            </div>
+
+                                            <button
+                                                type="button"
+                                                disabled={readerPageIdx >= pages.length - 1}
+                                                onClick={() => setReaderPageIdx(p => Math.min(pages.length - 1, p + 1))}
+                                                className={`px-4 py-2 rounded-full font-bold text-sm flex items-center gap-1.5 transition-all disabled:opacity-35 ${theme.accent}`}
+                                            >
+                                                Next <ChevronRight className="w-4 h-4" />
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        );
+                    })()}
                 </div>
             );
 

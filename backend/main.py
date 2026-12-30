@@ -9,6 +9,9 @@ from supabase import create_client, Client
 from dotenv import load_dotenv
 import httpx
 import uuid
+import re
+import asyncio
+import base64
 import google.generativeai as genai
 import json
 
@@ -426,6 +429,230 @@ async def local_generate(req: LocalGenerateRequest):
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+class StoryCharacterInput(BaseModel):
+    name: str
+    role: Optional[str] = ""
+    age: Optional[str] = ""
+    quirk: Optional[str] = ""
+    visual_description: Optional[str] = ""
+    avatar: Optional[str] = None
+    turnarounds: Optional[List[Dict[str, Any]]] = None
+
+
+class ForgeStoryRequest(BaseModel):
+    main_heroes: List[StoryCharacterInput]
+    participants: Optional[List[StoryCharacterInput]] = None
+    theme_name: str
+    track_name: Optional[str] = None
+    story_idea: Optional[str] = None
+    num_pages: Optional[int] = 4
+    llm_model: Optional[str] = "Qwen2.5-72B-Instruct-8bit"
+    image_model: Optional[str] = "flux2-klein-4b"
+
+
+async def _render_story_page_image(
+    prompt: str,
+    ref_urls: List[str],
+    image_model: str,
+    story_uid: str,
+    page_num: int,
+) -> Dict[str, Any]:
+    """Render one landscape storybook illustration (1024x768) on DGX Sparks and upload to Supabase Storage."""
+    requested_model = (image_model or "flux2-klein-4b").strip().lower()
+    is_dev_alt = requested_model not in ("", "flux2-klein-4b", "default")
+    candidates = [SPARK_DEV_IMAGE_URL.rstrip("/")] if (is_dev_alt and SPARK_DEV_IMAGE_URL) else _get_ordered_spark_urls()
+    timeout_s = 300.0 if is_dev_alt else 90.0
+
+    payload: Dict[str, Any] = {
+        "prompt": prompt,
+        "model": requested_model,
+        "width": 1024,
+        "height": 768,
+    }
+    clean_refs = [r for r in ref_urls if r and (r.startswith("http") or r.startswith("data:image"))][:2]
+    if clean_refs:
+        payload["reference_image"] = clean_refs[0]
+        payload["reference_images"] = clean_refs
+
+    for spark_url in candidates:
+        try:
+            async with httpx.AsyncClient(timeout=timeout_s) as client:
+                res = await client.post(f"{spark_url}/generate", json=payload)
+                if res.status_code == 200:
+                    data = res.json()
+                    img_b64 = data.get("image_base64")
+                    if img_b64:
+                        final_url = img_b64
+                        if supabase:
+                            try:
+                                b64_str = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
+                                img_bytes = base64.b64decode(b64_str)
+                                file_name = f"generated/story_{story_uid}_p{page_num}.png"
+                                supabase.storage.from_("hero_images").upload(
+                                    path=file_name,
+                                    file=img_bytes,
+                                    file_options={"content-type": "image/png"},
+                                )
+                                final_url = supabase.storage.from_("hero_images").get_public_url(file_name)
+                            except Exception as st_err:
+                                print(f"Story page storage fallback (p{page_num}): {st_err}")
+                        return {
+                            "image_url": final_url,
+                            "node": data.get("node", spark_url),
+                            "engine": data.get("engine", requested_model),
+                            "duration_ms": data.get("duration_ms"),
+                        }
+        except Exception as err:
+            print(f"Story page {page_num} failed on {spark_url}: {err}")
+    return {"image_url": None, "node": None, "engine": requested_model, "duration_ms": None}
+
+
+@app.post("/api/forge-story")
+async def forge_story(req: ForgeStoryRequest):
+    """End-to-end illustrated storybook generator: local oMLX LLM writes pages, dual DGX Sparks illustrate them."""
+    if not req.main_heroes:
+        raise HTTPException(status_code=400, detail="At least one main hero is required.")
+
+    num_pages = max(2, min(8, int(req.num_pages or 4)))
+    target_llm = (req.llm_model or "Qwen2.5-72B-Instruct-8bit").replace("mlx-community/", "")
+    participants = req.participants or []
+    all_chars = list(req.main_heroes) + list(participants)
+
+    def _fmt_char(c: StoryCharacterInput, kind: str) -> str:
+        bits = [f"{c.name} ({kind})"]
+        if c.role:
+            bits.append(f"role: {c.role}")
+        if c.age:
+            bits.append(f"age: {c.age}")
+        if c.quirk:
+            bits.append(f"personality/quirk: {c.quirk}")
+        if c.visual_description:
+            bits.append(f"appearance: {c.visual_description}")
+        return " | ".join(bits)
+
+    cast_lines = [_fmt_char(c, "MAIN HERO") for c in req.main_heroes] + [_fmt_char(c, "SUPPORTING CREW") for c in participants]
+    cast_block = "\n".join(f"- {line}" for line in cast_lines)
+
+    system_prompt = (
+        "You are an award-winning children's picture book author and Pixar storyboard director for KinTales. "
+        "Write warm, joyful, imaginative, age-appropriate illustrated stories starring the user's real family members and pets. "
+        "Always respect each character's exact species (keep animals as animals and humans as humans). "
+        "Return ONLY valid JSON with no markdown fences and no extra commentary."
+    )
+    user_prompt = (
+        f"Create a {num_pages}-page illustrated children's storybook in the '{req.theme_name}' realm.\n"
+        + (f"Series / Adventure Track: {req.track_name}\n" if req.track_name else "")
+        + (f"Special Story Idea / Twist: {req.story_idea}\n" if req.story_idea else "")
+        + f"\nCAST:\n{cast_block}\n\n"
+        f"Requirements:\n"
+        f"1) Every Main Hero must star actively in the story; weave in any Supporting Crew characters naturally.\n"
+        f"2) Write exactly {num_pages} pages with a clear beginning, exciting middle, and heartwarming ending.\n"
+        f"3) Each page's 'text' should be 2-4 vivid, engaging, read-aloud sentences.\n"
+        f"4) Each page's 'scene_prompt' must be a rich Disney Pixar 3D animated movie still description for an AI image generator: "
+        f"name the featured characters with their exact species and visual markings, describe their action, expression, setting, and warm cinematic lighting, and explicitly avoid any text/words in the image.\n"
+        f"5) 'featured_characters' must list 1-2 character names from the CAST who appear prominently on that page.\n\n"
+        f"Return ONLY valid JSON matching this exact schema:\n"
+        f'{{"title": "...", "subtitle": "...", "pages": [{{"page_number": 1, "heading": "...", "text": "...", "scene_prompt": "...", "featured_characters": ["..."]}}]}}'
+    )
+
+    # 1. Call local oMLX LLM on port 8000
+    story_json = None
+    try:
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            llm_res = await client.post(
+                f"{LOCAL_LLM_URL}/chat/completions",
+                json={
+                    "model": target_llm,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "temperature": 0.75,
+                    "max_tokens": 2800,
+                },
+            )
+            if llm_res.status_code != 200:
+                raise HTTPException(status_code=llm_res.status_code, detail=f"oMLX error: {llm_res.text[:300]}")
+            raw_content = llm_res.json().get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.IGNORECASE | re.DOTALL).strip()
+            m = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+            story_json = json.loads(m.group(0) if m else cleaned)
+    except httpx.ConnectError:
+        raise HTTPException(
+            status_code=503,
+            detail="Local oMLX LLM server is offline on port 8000. Start oMLX to forge AI stories."
+        )
+    except HTTPException:
+        raise
+    except Exception as parse_err:
+        raise HTTPException(status_code=500, detail=f"Story generation/parsing failed: {parse_err}")
+
+    pages_raw = (story_json.get("pages") or [])[:num_pages]
+    if not pages_raw:
+        raise HTTPException(status_code=500, detail="oMLX returned no story pages.")
+
+    # Helper to pick best reference image for a character (prefer 3/4 or Front turnaround, else primary avatar)
+    char_ref_map: Dict[str, str] = {}
+    for c in all_chars:
+        best_ref = None
+        if c.turnarounds:
+            for pref_key in ("three_quarter", "front"):
+                found = next((t.get("url") for t in c.turnarounds if t.get("key") == pref_key and t.get("url")), None)
+                if found:
+                    best_ref = found
+                    break
+        if not best_ref and c.avatar:
+            best_ref = c.avatar
+        if best_ref:
+            char_ref_map[c.name.strip().lower()] = best_ref
+
+    default_refs = [char_ref_map[c.name.strip().lower()] for c in req.main_heroes if c.name.strip().lower() in char_ref_map][:2]
+
+    # 2. Render all page illustrations in parallel batches of 2 (active-active across both DGX Sparks!)
+    story_uid = str(uuid.uuid4())[:8]
+    final_pages: List[Dict[str, Any]] = []
+    pixar_suffix = (
+        " Disney Pixar 3D animated feature film still, expressive characters, strictly preserving exact species "
+        "(keep animals as animals, humans as humans) and markings from the reference image(s), lush cinematic lighting, "
+        "Octane 3D render, ultra-detailed textures, masterpiece, no text or words in the image."
+    )
+
+    for idx in range(0, len(pages_raw), 2):
+        batch = pages_raw[idx : idx + 2]
+        tasks = []
+        for offset, p in enumerate(batch):
+            pnum = p.get("page_number") or (idx + offset + 1)
+            featured = p.get("featured_characters") or []
+            refs = [char_ref_map[n.strip().lower()] for n in featured if n.strip().lower() in char_ref_map][:2]
+            if not refs:
+                refs = default_refs
+            scene_p = (p.get("scene_prompt") or p.get("text") or "").strip() + pixar_suffix
+            tasks.append(_render_story_page_image(scene_p, refs, req.image_model or "flux2-klein-4b", story_uid, pnum))
+
+        img_results = await asyncio.gather(*tasks)
+        for offset, (p, img_res) in enumerate(zip(batch, img_results)):
+            pnum = p.get("page_number") or (idx + offset + 1)
+            final_pages.append({
+                "page_number": pnum,
+                "heading": p.get("heading") or f"Page {pnum}",
+                "text": p.get("text") or "",
+                "scene_prompt": p.get("scene_prompt") or "",
+                "featured_characters": p.get("featured_characters") or [],
+                "image_url": img_res.get("image_url"),
+                "node": img_res.get("node"),
+                "duration_ms": img_res.get("duration_ms"),
+            })
+
+    return {
+        "status": "completed",
+        "title": story_json.get("title") or f"{req.main_heroes[0].name}'s {req.theme_name} Adventure",
+        "subtitle": story_json.get("subtitle") or f"A KinTales {req.theme_name} Storybook",
+        "llm_model": target_llm,
+        "image_model": req.image_model or "flux2-klein-4b",
+        "pages": final_pages,
+    }
 
 
 if __name__ == "__main__":
