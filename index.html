@@ -388,6 +388,7 @@
             const [isGeneratingAvatar, setIsGeneratingAvatar] = useState(false);
             const [avatarStatusMsg, setAvatarStatusMsg] = useState('');
             const [sessionGeneratedAvatars, setSessionGeneratedAvatars] = useState([]); // [{ id, url, model, feedbackUsed, createdAt }]
+            const [originalHeroAvatar, setOriginalHeroAvatar] = useState('');
             const [selectedSessionAvatarId, setSelectedSessionAvatarId] = useState(null);
             const [portraitFeedback, setPortraitFeedback] = useState('');
             const [hoveredRefImage, setHoveredRefImage] = useState(null);
@@ -401,7 +402,12 @@
                     feedbackUsed: feedbackText || '',
                     createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                 };
-                setSessionGeneratedAvatars(prev => [...prev, entry]);
+                setSessionGeneratedAvatars(prev => {
+                    const seed = (prev.length === 0 && originalHeroAvatar && (originalHeroAvatar.startsWith('http') || originalHeroAvatar.startsWith('data:')))
+                        ? [{ id: 'original-saved', url: originalHeroAvatar, model: 'saved', feedbackUsed: '', createdAt: 'Original' }]
+                        : [];
+                    return [...seed, ...prev, entry];
+                });
                 // Keep unselected by default so next Regenerate uses original uploaded photos unless user selects a portrait
                 setSelectedSessionAvatarId(null);
                 setNewHeroAvatar(url);
@@ -862,7 +868,9 @@
                 setGeneratedPrompt(hero.generated_prompt || '');
                 setArchetypeList(hero.archetype_list || []);
                 setArchetypeIndex(0);
-                setNewHeroAvatar(hero.avatar || '');
+                const savedAvatar = hero.avatar || (hero.image && (hero.image.startsWith('http') || hero.image.startsWith('data:')) ? hero.image : '');
+                setNewHeroAvatar(savedAvatar);
+                setOriginalHeroAvatar(savedAvatar);
                 setSessionGeneratedAvatars([]);
                 setSelectedSessionAvatarId(null);
                 setPortraitFeedback('');
@@ -1227,6 +1235,7 @@
                 setArchetypeList([]);
                 setArchetypeIndex(0);
                 setSessionGeneratedAvatars([]);
+                setOriginalHeroAvatar('');
                 setSelectedSessionAvatarId(null);
                 setPortraitFeedback('');
                 setLastGenMeta(null);
@@ -2071,6 +2080,17 @@
                                         </div>
                                     </div>
 
+                                    <div className="flex gap-3 pt-1">
+                                        {editingHeroId && (
+                                            <button onClick={handleCancelEdit} className={`flex-1 py-3 rounded-xl font-bold transition-all border-2 ${isNightMode ? 'border-slate-700 hover:bg-slate-800' : 'border-amber-200 hover:bg-amber-100'}`}>
+                                                Cancel
+                                            </button>
+                                        )}
+                                        <button onClick={handleSaveHero} disabled={!newHeroName || !newHeroAge} className={`flex-[2] py-3 rounded-xl font-bold transition-all disabled:opacity-50 ${theme.accent}`}>
+                                            {editingHeroId ? 'Update Hero' : 'Save Hero'}
+                                        </button>
+                                    </div>
+
                                     {/* ─── DEV WIDGET: AI Diffusion Model Switcher ─── */}
                                     {showDevWidgets && (
                                         <div className={`rounded-xl border-2 border-dashed p-3.5 transition-all ${
@@ -2283,20 +2303,6 @@
                                                 placeholder="e.g. Always wears a backwards red hat..." className={`w-full mt-1 p-3
                             rounded-lg border bg-transparent focus:outline-none focus:ring-2 focus:ring-cyan-500
                             min-h-[80px] ${isNightMode ? 'border-slate-700' : 'border-amber-200'}`}></textarea>
-                                        </div>
-
-                                        <div className="flex gap-2 pt-2">
-                                            {editingHeroId && (
-                                                <button onClick={handleCancelEdit} className={`flex-1 py-3 rounded-lg font-bold transition-all
-                            border-2 ${isNightMode ? 'border-slate-700 hover:bg-slate-800'
-                                                        : 'border-amber-200 hover:bg-amber-100'}`}>
-                                                    Cancel
-                                                </button>
-                                            )}
-                                            <button onClick={handleSaveHero} disabled={!newHeroName || !newHeroAge} className={`flex-[2] py-3 rounded-lg
-                            font-bold transition-all disabled:opacity-50 ${theme.accent}`}>
-                                                {editingHeroId ? 'Update Hero' : 'Save Hero'}
-                                            </button>
                                         </div>
                                     </div>
                                 </div>
