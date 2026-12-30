@@ -35,7 +35,7 @@
         import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.3';
         import {
             Sun, Moon, Sparkles, BookOpen, Users,
-            Wand2, Image as ImageIcon, Upload, ChevronRight,
+            Wand2, Image as ImageIcon, Upload, ChevronLeft, ChevronRight,
             Library, Camera, Shield, PlayCircle, Map, UserPlus, Loader2, Pencil, X, Terminal, Cpu
         } from 'lucide-react';
 
@@ -390,6 +390,8 @@
             const [sessionGeneratedAvatars, setSessionGeneratedAvatars] = useState([]); // [{ id, url, model, feedbackUsed, createdAt }]
             const [selectedSessionAvatarId, setSelectedSessionAvatarId] = useState(null);
             const [portraitFeedback, setPortraitFeedback] = useState('');
+            const [hoveredRefImage, setHoveredRefImage] = useState(null);
+            const sessionCarouselRef = React.useRef(null);
 
             const recordSessionAvatar = (url, modelLabel, feedbackText) => {
                 const entry = {
@@ -400,9 +402,15 @@
                     createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                 };
                 setSessionGeneratedAvatars(prev => [...prev, entry]);
-                setSelectedSessionAvatarId(entry.id);
+                // Keep unselected by default so next Regenerate uses original uploaded photos unless user selects a portrait
+                setSelectedSessionAvatarId(null);
                 setNewHeroAvatar(url);
                 setPortraitFeedback('');
+                setTimeout(() => {
+                    if (sessionCarouselRef.current) {
+                        sessionCarouselRef.current.scrollTo({ left: sessionCarouselRef.current.scrollWidth, behavior: 'smooth' });
+                    }
+                }, 50);
             };
 
             // Helper: renders either a <img> (for URL/base64 avatars) or emoji text
@@ -1463,6 +1471,23 @@
                             {isNightMode ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
                         </button>
 
+                        {session && !isGuest && isDev && (
+                            <button
+                                type="button"
+                                onClick={() => setDevModeEnabled(!devModeEnabled)}
+                                id="devModeToggleButton"
+                                className={`px-3 py-1.5 rounded-full font-mono text-xs font-bold tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
+                                    devModeEnabled
+                                        ? 'bg-fuchsia-600 text-white border-2 border-fuchsia-400 shadow-md shadow-fuchsia-600/40 hover:bg-fuchsia-500'
+                                        : 'bg-transparent text-fuchsia-500 border-2 border-dashed border-fuchsia-500/70 hover:bg-fuchsia-500/10'
+                                }`}
+                                title={devModeEnabled ? 'DEV Mode Active — Click to preview standard USER experience' : 'Previewing standard USER view — Click to enable DEV widgets'}
+                            >
+                                <Terminal className="w-3.5 h-3.5" />
+                                {devModeEnabled ? 'DEV MODE: ON' : 'DEV MODE: OFF'}
+                            </button>
+                        )}
+
                         {currentView === 'landing' && !session ? (
                             <div className="flex items-center gap-2">
                                 <button onClick={startGuestSession}
@@ -1513,22 +1538,6 @@
                             </button>
                         ) : (
                             <div className="flex gap-2 items-center flex-wrap">
-                                {isDev && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setDevModeEnabled(!devModeEnabled)}
-                                        id="devModeToggleButton"
-                                        className={`px-3 py-1.5 rounded-full font-mono text-xs font-bold tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
-                                            devModeEnabled
-                                                ? 'bg-fuchsia-600 text-white border-2 border-fuchsia-400 shadow-md shadow-fuchsia-600/40 hover:bg-fuchsia-500'
-                                                : 'bg-transparent text-fuchsia-500 border-2 border-dashed border-fuchsia-500/70 hover:bg-fuchsia-500/10'
-                                        }`}
-                                        title={devModeEnabled ? 'DEV Mode Active — Click to preview standard USER experience' : 'Previewing standard USER view — Click to enable DEV widgets'}
-                                    >
-                                        <Terminal className="w-3.5 h-3.5" />
-                                        {devModeEnabled ? 'DEV MODE: ON' : 'DEV MODE: OFF'}
-                                    </button>
-                                )}
                                 {isAdmin && <span className="mr-2 text-xs font-bold text-cyan-500 border border-cyan-500 px-2 py-1 rounded-full">ADMIN</span>}
                                 <button onClick={() => setCurrentView('hub')}
                                     className={`px-4 py-2 rounded-full font-semibold transition-all bg-transparent border-2 ${isNightMode ? 'border-slate-700 hover:bg-slate-800' : 'border-amber-200 hover:bg-amber-100'}`}
@@ -1794,8 +1803,14 @@
 
                     <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-8 gap-4">
                         <div>
-                            <h1 className={`text-4xl font-bold mb-2 ${isNightMode ? 'font-sans' : 'font-serif'}`}>Hall of Heroes</h1>
-                            <p className={theme.textMuted}>Manage your Kin. Prepare your characters or view their magical portraits.</p>
+                            <h1 className={`text-4xl font-bold mb-2 ${isNightMode ? 'font-sans' : 'font-serif'}`}>
+                                {heroTab === 'training' ? 'Hero Studio' : 'Hall of Heroes'}
+                            </h1>
+                            <p className={theme.textMuted}>
+                                {heroTab === 'training'
+                                    ? 'Craft your hero’s identity, reference photos, and magical 3D portrait.'
+                                    : 'Manage your Kin. Click any hero to open them in the Hero Studio.'}
+                            </p>
                         </div>
 
                         {/* The Magic Toggle */}
@@ -1817,7 +1832,7 @@
                                 className={`px-6 py-2 rounded-full font-semibold text-sm transition-all ${heroTab === 'training' ?
                                     theme.accent : 'text-slate-500 hover:text-slate-800'}`}
                             >
-                                Training Sanctum
+                                Hero Studio
                             </button>
                         </div>
                     </div>
@@ -1840,23 +1855,14 @@
                     {heroTab === 'gallery' ? (
                         <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
                             {characters.map(c => (
-                                <div key={c.id} className={`rounded-2xl overflow-hidden border relative group ${theme.card}`}>
-                                    <div className={`absolute top-3 right-3 p-2 rounded-full cursor-pointer z-10 transition-opacity bg-white/90
-                text-slate-800 hover:bg-white shadow-sm opacity-0 group-hover:opacity-100`} onClick={() =>
-                                            handleEditHero(c)}
-                                        title="Edit Hero"
-                                    >
-                                        <Pencil className="w-4 h-4" />
-                                    </div>
+                                <div
+                                    key={c.id}
+                                    onClick={() => handleEditHero(c)}
+                                    className={`rounded-2xl overflow-hidden border relative group cursor-pointer transition-all hover:scale-[1.02] hover:shadow-lg ${theme.card}`}
+                                    title={`Open ${c.name} in Hero Studio`}
+                                >
                                     <div className="aspect-square bg-slate-200 flex items-center justify-center text-6xl relative overflow-hidden">
-                                        {renderCharacterAvatar(c.image, c.name, 'w-full h-full object-cover', 'text-6xl')}
-                                        <div
-                                            className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
-                                            <button
-                                                className="bg-white text-slate-900 px-4 py-2 rounded-full text-sm font-bold flex items-center gap-2 pointer-events-auto">
-                                                <Wand2 className="w-4 h-4" /> Preview Theme
-                                            </button>
-                                        </div>
+                                        {renderCharacterAvatar(c.image, c.name, 'w-full h-full object-cover transition-transform duration-300 group-hover:scale-105', 'text-6xl')}
                                     </div>
                                     <div className="p-4">
                                         <div className="flex justify-between items-center">
@@ -1915,15 +1921,19 @@
 
                                     <div className="flex gap-4 mt-4 overflow-x-auto pb-2">
                                         {uploadedImages.map((imgUrl, idx) => (
-                                            <div key={idx} className={`w-20 h-20 rounded-lg shrink-0 border-2 overflow-hidden flex items-center
-                        justify-center relative group ${isNightMode ? 'border-cyan-500' : 'border-green-400'}`}>
+                                            <div
+                                                key={idx}
+                                                onMouseEnter={() => setHoveredRefImage(imgUrl)}
+                                                onMouseLeave={() => setHoveredRefImage(null)}
+                                                className={`w-20 h-20 rounded-lg shrink-0 border-2 overflow-hidden flex items-center justify-center relative group cursor-zoom-in transition-transform hover:scale-105 ${isNightMode ? 'border-cyan-500' : 'border-green-400'}`}
+                                            >
                                                 <img src={imgUrl} alt={`Uploaded reference ${idx}`} className="w-full h-full object-cover" />
                                                 <button onClick={(e) => {
                                                     e.stopPropagation();
+                                                    setHoveredRefImage(null);
                                                     handleRemoveImage(idx);
                                                 }}
-                                                    className="absolute top-1 right-1 p-1 bg-black/50 text-white rounded-full opacity-0
-                            group-hover:opacity-100 transition-opacity hover:bg-red-500"
+                                                    className="absolute top-1 right-1 p-1 bg-black/50 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-500"
                                                 >
                                                     <X className="w-3 h-3" />
                                                 </button>
@@ -1941,6 +1951,19 @@
                                             </>
                                         )}
                                     </div>
+
+                                    {/* Hover-to-Expand Reference Photo Preview */}
+                                    {hoveredRefImage && (
+                                        <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center p-6">
+                                            <div className={`rounded-2xl overflow-hidden shadow-2xl border-4 max-w-md w-full ${isNightMode ? 'border-cyan-400 bg-slate-900' : 'border-white bg-white'}`}>
+                                                <img
+                                                    src={hoveredRefImage}
+                                                    alt="Expanded reference preview"
+                                                    className="w-full max-h-[70vh] object-contain bg-black/5"
+                                                />
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
 
@@ -2168,83 +2191,86 @@
                                                     </p>
                                                 )}
 
-                                                {/* ─── Session Generated Portraits Gallery & Iterative Refinement Feedback ─── */}
+                                                {/* ─── Session Generated Portraits Single-Row Carousel & Iterative Refinement Feedback ─── */}
                                                 {sessionGeneratedAvatars.length > 0 && (
                                                     <div className={`mt-2 pt-3 border-t space-y-2.5 ${isNightMode ? 'border-slate-700' : 'border-amber-200'}`}>
-                                                        <div className="flex items-center justify-between gap-2">
-                                                            <p className={`text-[11px] font-bold uppercase tracking-wider ${theme.textMuted}`}>
-                                                                Session Portraits ({sessionGeneratedAvatars.length})
-                                                            </p>
-                                                            {selectedSessionAvatarId ? (
+                                                        <div className="relative flex items-center gap-1.5">
+                                                            {sessionGeneratedAvatars.length > 3 && (
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() => { setSelectedSessionAvatarId(null); setPortraitFeedback(''); }}
-                                                                    className={`text-[10px] font-semibold px-2 py-0.5 rounded border transition-colors ${isNightMode ? 'border-slate-600 text-slate-300 hover:bg-slate-700' : 'border-amber-300 text-amber-800 hover:bg-amber-100'}`}
-                                                                    title="Deselect so the next generation starts fresh from your uploaded photos"
+                                                                    onClick={() => sessionCarouselRef.current?.scrollBy({ left: -160, behavior: 'smooth' })}
+                                                                    className={`shrink-0 p-1 rounded-full border transition-colors ${isNightMode ? 'border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-amber-300 bg-white text-slate-700 hover:bg-amber-50'}`}
+                                                                    aria-label="Scroll portraits left"
                                                                 >
-                                                                    Use Original Photos
+                                                                    <ChevronLeft className="w-4 h-4" />
                                                                 </button>
-                                                            ) : (
-                                                                <span className={`text-[10px] ${theme.textMuted}`}>Click a portrait to select or refine</span>
+                                                            )}
+
+                                                            <div
+                                                                ref={sessionCarouselRef}
+                                                                className="flex flex-nowrap gap-2.5 overflow-x-auto snap-x snap-mandatory scroll-smooth touch-pan-x py-1 px-0.5 flex-1"
+                                                                style={{ scrollbarWidth: 'none' }}
+                                                            >
+                                                                {sessionGeneratedAvatars.map((item) => {
+                                                                    const isSelected = item.id === selectedSessionAvatarId;
+                                                                    return (
+                                                                        <button
+                                                                            key={item.id}
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                                if (isSelected) {
+                                                                                    setSelectedSessionAvatarId(null);
+                                                                                    setPortraitFeedback('');
+                                                                                } else {
+                                                                                    setSelectedSessionAvatarId(item.id);
+                                                                                    setNewHeroAvatar(item.url);
+                                                                                }
+                                                                            }}
+                                                                            title={isSelected ? 'Tap or click to deselect (next regenerate will use original photos)' : 'Tap or click to select for preview, feedback, or saving'}
+                                                                            className={`shrink-0 w-16 h-16 rounded-xl overflow-hidden snap-start transition-all focus:outline-none select-none ${
+                                                                                isSelected
+                                                                                    ? (isNightMode
+                                                                                        ? 'border-[3px] border-cyan-400 ring-2 ring-cyan-400/70 shadow-lg shadow-cyan-500/30 scale-105 opacity-100'
+                                                                                        : 'border-[3px] border-amber-500 ring-2 ring-amber-400/70 shadow-lg shadow-amber-500/30 scale-105 opacity-100')
+                                                                                    : (isNightMode
+                                                                                        ? 'border-2 border-slate-700 opacity-70 hover:opacity-100'
+                                                                                        : 'border-2 border-amber-200/80 opacity-75 hover:opacity-100')
+                                                                            }`}
+                                                                        >
+                                                                            <img src={item.url} alt="Generated portrait" className="w-full h-full object-cover pointer-events-none" />
+                                                                        </button>
+                                                                    );
+                                                                })}
+                                                            </div>
+
+                                                            {sessionGeneratedAvatars.length > 3 && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => sessionCarouselRef.current?.scrollBy({ left: 160, behavior: 'smooth' })}
+                                                                    className={`shrink-0 p-1 rounded-full border transition-colors ${isNightMode ? 'border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-amber-300 bg-white text-slate-700 hover:bg-amber-50'}`}
+                                                                    aria-label="Scroll portraits right"
+                                                                >
+                                                                    <ChevronRight className="w-4 h-4" />
+                                                                </button>
                                                             )}
                                                         </div>
 
-                                                        <div className="grid grid-cols-4 gap-2">
-                                                            {sessionGeneratedAvatars.map((item, idx) => {
-                                                                const isSelected = item.id === selectedSessionAvatarId;
-                                                                return (
-                                                                    <button
-                                                                        key={item.id}
-                                                                        type="button"
-                                                                        onClick={() => {
-                                                                            setSelectedSessionAvatarId(item.id);
-                                                                            setNewHeroAvatar(item.url);
-                                                                        }}
-                                                                        title={`Portrait #${idx + 1} (${item.createdAt})${item.feedbackUsed ? ' · Feedback: ' + item.feedbackUsed : ''}`}
-                                                                        className={`relative rounded-lg overflow-hidden aspect-square border-2 transition-all focus:outline-none ${
-                                                                            isSelected
-                                                                                ? (isNightMode ? 'border-cyan-400 ring-2 ring-cyan-400/50 scale-[1.03]' : 'border-amber-500 ring-2 ring-amber-400/60 scale-[1.03]')
-                                                                                : (isNightMode ? 'border-slate-700 opacity-75 hover:opacity-100' : 'border-amber-200 opacity-80 hover:opacity-100')
-                                                                        }`}
-                                                                    >
-                                                                        <img src={item.url} alt={`Generated portrait #${idx + 1}`} className="w-full h-full object-cover" />
-                                                                        <span className={`absolute top-1 left-1 text-[9px] font-bold px-1.5 py-0.5 rounded ${isSelected ? 'bg-amber-500 text-white' : 'bg-black/60 text-white'}`}>
-                                                                            #{idx + 1}
-                                                                        </span>
-                                                                        {isSelected && (
-                                                                            <span className="absolute bottom-1 right-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500 text-white shadow">
-                                                                                ✓
-                                                                            </span>
-                                                                        )}
-                                                                    </button>
-                                                                );
-                                                            })}
-                                                        </div>
-
-                                                        {selectedSessionAvatarId && (() => {
-                                                            const selIdx = sessionGeneratedAvatars.findIndex(a => a.id === selectedSessionAvatarId);
-                                                            return (
-                                                                <div className={`p-2.5 rounded-xl border ${isNightMode ? 'bg-slate-900/70 border-cyan-500/40' : 'bg-amber-50/90 border-amber-300'}`}>
-                                                                    <div className="flex items-center justify-between mb-1">
-                                                                        <label className={`text-[11px] font-bold uppercase tracking-wider ${isNightMode ? 'text-cyan-300' : 'text-amber-900'}`}>
-                                                                            Refine Portrait #{selIdx + 1} (Optional Feedback)
-                                                                        </label>
-                                                                        <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${isNightMode ? 'bg-cyan-500/20 text-cyan-300' : 'bg-amber-200/80 text-amber-900'}`}>
-                                                                            Ref: #{selIdx + 1}
-                                                                        </span>
-                                                                    </div>
-                                                                    <textarea
-                                                                        value={portraitFeedback}
-                                                                        onChange={(e) => setPortraitFeedback(e.target.value)}
-                                                                        placeholder="Describe what to change (e.g., add a golden compass collar, make eyes brighter green, warmer smile, starry blue background)..."
-                                                                        className={`w-full p-2 text-xs rounded-lg border bg-transparent focus:outline-none focus:ring-2 min-h-[60px] leading-snug ${isNightMode ? 'border-slate-700 text-slate-200 focus:ring-cyan-500 placeholder-slate-500' : 'border-amber-300 text-slate-800 focus:ring-amber-500 placeholder-amber-700/50'}`}
-                                                                    />
-                                                                    <p className={`text-[10px] mt-1 ${theme.textMuted}`}>
-                                                                        Next <strong>Regenerate</strong> uses Portrait #{selIdx + 1} + your feedback. Click <strong>{editingHeroId ? 'Update Hero' : 'Save Hero'}</strong> to save Portrait #{selIdx + 1}.
-                                                                    </p>
-                                                                </div>
-                                                            );
-                                                        })()}
+                                                        {selectedSessionAvatarId && (
+                                                            <div className={`p-2.5 rounded-xl border ${isNightMode ? 'bg-slate-900/70 border-cyan-500/40' : 'bg-amber-50/90 border-amber-300'}`}>
+                                                                <label className={`block text-[11px] font-bold uppercase tracking-wider mb-1 ${isNightMode ? 'text-cyan-300' : 'text-amber-900'}`}>
+                                                                    Refine Selected Portrait (Optional Feedback)
+                                                                </label>
+                                                                <textarea
+                                                                    value={portraitFeedback}
+                                                                    onChange={(e) => setPortraitFeedback(e.target.value)}
+                                                                    placeholder="Describe what to change (e.g., add a golden compass collar, brighter green eyes, warmer smile, starry blue background)..."
+                                                                    className={`w-full p-2 text-xs rounded-lg border bg-transparent focus:outline-none focus:ring-2 min-h-[60px] leading-snug ${isNightMode ? 'border-slate-700 text-slate-200 focus:ring-cyan-500 placeholder-slate-500' : 'border-amber-300 text-slate-800 focus:ring-amber-500 placeholder-amber-700/50'}`}
+                                                                />
+                                                                <p className={`text-[10px] mt-1 ${theme.textMuted}`}>
+                                                                    Next <strong>Regenerate</strong> refines this selected portrait. Tap it again to deselect, or click <strong>{editingHeroId ? 'Update Hero' : 'Save Hero'}</strong> to save it.
+                                                                </p>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 )}
                                             </div>
