@@ -1201,7 +1201,7 @@
                 }
             };
 
-            const handleCancelEdit = () => {
+            const resetHeroForm = () => {
                 setEditingHeroId(null);
                 setNewHeroName('');
                 setNewHeroRole('');
@@ -1209,9 +1209,19 @@
                 setNewHeroQuirk('');
                 setNewHeroAvatar('');
                 setUploadedImages([]);
+                setArchetypeMode('standard');
+                setVisualDescription('');
+                setGeneratedPrompt('');
+                setArchetypeList([]);
+                setArchetypeIndex(0);
                 setSessionGeneratedAvatars([]);
                 setSelectedSessionAvatarId(null);
                 setPortraitFeedback('');
+                setLastGenMeta(null);
+            };
+
+            const handleCancelEdit = () => {
+                resetHeroForm();
                 setHeroTab('gallery');
             };
 
@@ -1797,9 +1807,7 @@
                                     alert("Guest limit reached! Guests can create up to 3 heroes per session.\n\nPlease Sign In or Sign Up to unlock unlimited characters!");
                                     return;
                                 }
-                                setEditingHeroId(null);
-                                setNewHeroName('');
-                                setNewHeroRole('');
+                                resetHeroForm();
                                 setHeroTab('training');
                             }}
                                 className={`px-6 py-2 rounded-full font-semibold text-sm transition-all ${heroTab === 'training' ?
@@ -1869,9 +1877,7 @@
                                     alert("Guest limit reached! Guests can create up to 3 heroes per session.\n\nPlease Sign In or Sign Up to unlock unlimited characters!");
                                     return;
                                 }
-                                setEditingHeroId(null);
-                                setNewHeroName('');
-                                setNewHeroRole('');
+                                resetHeroForm();
                                 setHeroTab('training');
                             }}
                                 className={`rounded-2xl border-2 border-dashed flex flex-col items-center justify-center aspect-square
