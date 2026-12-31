@@ -19,9 +19,25 @@ import json
 if __package__:
     from .story_profiles import EDITIONS, TEST_LENGTHS, story_directions
     from .book_forge import draft, paginate
+    from .learned_skills import (
+        parse_feedback_tags,
+        load_all_skills,
+        format_writing_skills_prompt,
+        format_image_skills_prompt,
+        append_feedback_log,
+        distill_and_update_skills,
+    )
 else:
     from story_profiles import EDITIONS, TEST_LENGTHS, story_directions
     from book_forge import draft, paginate
+    from learned_skills import (
+        parse_feedback_tags,
+        load_all_skills,
+        format_writing_skills_prompt,
+        format_image_skills_prompt,
+        append_feedback_log,
+        distill_and_update_skills,
+    )
 
 # Load environment variables
 load_dotenv()
@@ -609,15 +625,20 @@ async def _forge_events(req):
     cast = "\n".join(describe(c, "MAIN HERO" if i < len(req.main_heroes) else "SUPPORTING CREW")
                      for i, c in enumerate(all_chars))
     writing, art = story_directions(req.reader_profile, req.art_style)
+    learned_writing = format_writing_skills_prompt()
+    learned_image = format_image_skills_prompt()
     system = (
         "You are the KinTales author. Write warm, imaginative stories about the user's family and pets. "
         "Respect each character's exact species and natural posture. "
-        f"{writing} Return compact single-line JSON without markdown or commentary."
+        f"{writing} "
+        + (f"{learned_writing} " if learned_writing else "")
+        + "Return compact single-line JSON without markdown or commentary."
     )
     brief = (
         f"Realm: {req.theme_name}\nAdventure track: {req.track_name or 'Standalone'}\n"
         f"Story idea: {req.story_idea or 'Invent an original adventure'}\nCast:\n{cast}\n"
         "Every main hero must contribute to the outcome. Include supporting characters naturally.\n"
+        + (f"{learned_image}\n" if learned_image else "")
     )
     candidates = _get_story_llm_candidates(req.llm_model)
     used_model = used_node = None
@@ -674,7 +695,8 @@ async def _forge_events(req):
     defaults = [refs[c.name.strip().lower()] for c in req.main_heroes if c.name.strip().lower() in refs][:2]
     uid = uuid.uuid4().hex[:12]
     suffix = (f" {art}. Preserve species and markings. Single scene, natural animal poses. "
-              "No grids, lettering, speech bubbles or captions in the image.")
+              + (f"{learned_image} " if learned_image else "")
+              + "No grids, lettering, speech bubbles or captions in the image.")
 
     # Render each panel independently, each picture spread once and each novel chapter opener once.
     pages = book["pages"]
@@ -715,6 +737,194 @@ async def _forge_events(req):
         "llm_model": used_model, "llm_node": used_node,
         "image_model": req.image_model or "flux2-klein-4b",
         "pages": paginate(req, book),
+    }
+
+
+class StoryFeedbackRequest(BaseModel):
+    scope: Literal["page", "story"] = "page"
+    feedback: str
+    story_id: Optional[str] = None
+    story_title: Optional[str] = ""
+    reader_profile: Optional[str] = "picture"
+    book_format: Optional[str] = "storybook"
+    art_style: Optional[str] = "auto"
+    llm_model: Optional[str] = None
+    image_model: Optional[str] = "flux2-klein-4b"
+    page_number: Optional[int] = None
+    panel_index: Optional[int] = None
+    page_heading: Optional[str] = ""
+    page_text: Optional[str] = ""
+    scene_prompt: Optional[str] = ""
+    current_image_url: Optional[str] = None
+    featured_characters: Optional[List[str]] = None
+    character_refs: Optional[List[str]] = None
+
+
+async def _call_story_llm_simple(
+    system: str,
+    user: str,
+    max_tokens: int = 1200,
+    requested_model: Optional[str] = None,
+) -> str:
+    """Call the configured DGX Spark / oMLX story LLM with automatic failover."""
+    errors: List[str] = []
+    for base_url, model_id, node_label in _get_story_llm_candidates(requested_model):
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=120.0)) as client:
+                res = await client.post(
+                    f"{base_url}/chat/completions",
+                    json={
+                        "model": model_id,
+                        "messages": [
+                            {"role": "system", "content": system},
+                            {"role": "user", "content": user},
+                        ],
+                        "temperature": 0.4,
+                        "max_tokens": max_tokens,
+                    },
+                )
+                if res.status_code != 200:
+                    errors.append(f"{node_label}: HTTP {res.status_code}")
+                    continue
+                return res.json()["choices"][0]["message"]["content"]
+        except Exception as err:
+            errors.append(f"{node_label}: {err}")
+    raise HTTPException(status_code=503, detail="No story LLM available for feedback processing: " + " | ".join(errors))
+
+
+@app.get("/api/learned-skills")
+async def get_learned_skills():
+    """Return active learned writing/image skills and [OTHER] product notes."""
+    return {"status": "ok", "skills": load_all_skills()}
+
+
+@app.post("/api/story-feedback")
+async def submit_story_feedback(req: StoryFeedbackRequest):
+    """Apply page-level [IMAGE]/[WRITING] corrections immediately and distill reusable skills for future stories."""
+    parsed = parse_feedback_tags(req.feedback)
+    if not any(parsed.values()):
+        raise HTTPException(status_code=400, detail="Please enter feedback under [IMAGE], [WRITING], or [OTHER].")
+
+    profile = req.reader_profile if req.reader_profile in EDITIONS else "picture"
+    writing_dir, art_dir = story_directions(profile, req.art_style or "auto")
+
+    updated_heading = req.page_heading or ""
+    updated_text = req.page_text or ""
+    updated_scene_prompt = req.scene_prompt or ""
+    updated_image_url = None
+    image_node = None
+    image_duration_ms = None
+    writing_applied = False
+    image_applied = False
+
+    # 1. If page-level [WRITING] feedback is provided, immediately rewrite this page's text (and align scene_prompt)
+    if req.scope == "page" and parsed["writing"]:
+        rewrite_system = (
+            "You are the KinTales children's book editor. Revise ONLY the requested story page according to the user's [WRITING] feedback "
+            f"while following these edition rules: {writing_dir} "
+            "Respect exact character species and natural poses. "
+            "Return ONLY compact JSON: {\"heading\":\"...\",\"text\":\"...\",\"scene_prompt\":\"...\"}."
+        )
+        rewrite_user = (
+            f"Story Title: {req.story_title or 'KinTales Story'}\n"
+            f"Page {req.page_number or 1} Current Heading: {updated_heading}\n"
+            f"Current Text: {updated_text}\n"
+            f"Current Scene Prompt: {updated_scene_prompt}\n"
+            f"Featured Characters: {', '.join(req.featured_characters or [])}\n\n"
+            f"USER [WRITING] FEEDBACK TO APPLY:\n{parsed['writing']}\n\n"
+            "Rewrite this page cleanly to address the feedback. Keep scene_prompt aligned with any story changes."
+        )
+        try:
+            raw_rw = await _call_story_llm_simple(rewrite_system, rewrite_user, 900, req.llm_model)
+            raw_rw = re.sub(r"<think>.*?</think>|<\|channel>thought.*?<channel\|>", "", raw_rw, flags=re.S)
+            raw_rw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_rw.strip(), flags=re.I | re.S).strip()
+            rw_data = json.loads(raw_rw[raw_rw.index("{") : raw_rw.rindex("}") + 1])
+            if isinstance(rw_data.get("text"), str) and rw_data["text"].strip():
+                updated_text = rw_data["text"].strip()
+                writing_applied = True
+            if isinstance(rw_data.get("heading"), str) and rw_data["heading"].strip():
+                updated_heading = rw_data["heading"].strip()
+            if isinstance(rw_data.get("scene_prompt"), str) and rw_data["scene_prompt"].strip():
+                updated_scene_prompt = rw_data["scene_prompt"].strip()
+        except Exception as rw_err:
+            print(f"Page writing revision failed: {rw_err}")
+
+    # 2. If page-level [IMAGE] feedback is provided, immediately regenerate this page/panel illustration on FLUX.2-klein-4B
+    if req.scope == "page" and parsed["image"]:
+        learned_img_rules = format_image_skills_prompt()
+        base_scene = (updated_scene_prompt or updated_text or req.story_title or "Illustrated children's storybook scene").strip()
+        revised_prompt = (
+            f"{base_scene} IMPORTANT VISUAL CORRECTION: {parsed['image']}. "
+            f"{art_dir}. Preserve exact species and markings from the reference images. "
+            + (f"{learned_img_rules} " if learned_img_rules else "")
+            + "Single scene, natural animal poses, no grids, lettering, speech bubbles or captions in the image."
+        )
+        refs: List[str] = []
+        if req.current_image_url and (req.current_image_url.startswith("http") or req.current_image_url.startswith("data:image")):
+            refs.append(req.current_image_url)
+        for r in (req.character_refs or []):
+            if r and (r.startswith("http") or r.startswith("data:image")) and r not in refs:
+                refs.append(r)
+        img_res = await _render_story_page_image(
+            revised_prompt,
+            refs[:2],
+            req.image_model or "flux2-klein-4b",
+            f"fb_{uuid.uuid4().hex[:8]}",
+            req.page_number or 1,
+        )
+        if img_res.get("image_url"):
+            updated_image_url = img_res["image_url"]
+            image_node = img_res.get("node")
+            image_duration_ms = img_res.get("duration_ms")
+            image_applied = True
+            updated_scene_prompt = f"{base_scene} ({parsed['image']})".strip()
+
+    # 3. Distill reusable rules into knowledge/learned_skills/*.md for future stories & illustrations
+    skill_result = await distill_and_update_skills(
+        parsed,
+        {
+            "scope": req.scope,
+            "reader_profile": profile,
+            "book_format": req.book_format or EDITIONS[profile]["format"],
+            "art_style": req.art_style or "auto",
+            "story_title": req.story_title or "",
+        },
+        lambda sys_p, usr_p, max_tok: _call_story_llm_simple(sys_p, usr_p, max_tok, req.llm_model),
+    )
+
+    # 4. Append full structured entry to feedback_log.jsonl for auditing & future fine-tuning
+    append_feedback_log({
+        "scope": req.scope,
+        "story_id": req.story_id,
+        "story_title": req.story_title,
+        "page_number": req.page_number,
+        "panel_index": req.panel_index,
+        "reader_profile": profile,
+        "book_format": req.book_format,
+        "art_style": req.art_style,
+        "llm_model": req.llm_model,
+        "image_model": req.image_model,
+        "raw_feedback": req.feedback,
+        "parsed": parsed,
+        "writing_applied": writing_applied,
+        "image_applied": image_applied,
+        "learned_summary": skill_result.get("summary"),
+    })
+
+    return {
+        "status": "ok",
+        "scope": req.scope,
+        "parsed": parsed,
+        "writing_applied": writing_applied,
+        "image_applied": image_applied,
+        "updated_heading": updated_heading if writing_applied else None,
+        "updated_text": updated_text if writing_applied else None,
+        "updated_scene_prompt": updated_scene_prompt if (writing_applied or image_applied) else None,
+        "updated_image_url": updated_image_url,
+        "image_node": image_node,
+        "image_duration_ms": image_duration_ms,
+        "learned_summary": skill_result.get("summary"),
+        "skill_counts": {k: len(v) for k, v in (skill_result.get("skills") or {}).items()},
     }
 
 
