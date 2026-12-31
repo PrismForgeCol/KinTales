@@ -29,7 +29,11 @@ RUNPOD_API_KEY = os.getenv("RUNPOD_API_KEY")
 RUNPOD_IMAGE_ENDPOINT_ID = os.getenv("RUNPOD_IMAGE_ENDPOINT_ID")
 WEBHOOK_BASE_URL = os.getenv("WEBHOOK_BASE_URL")  # e.g., https://your-ngrok-url.ngrok.io
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-LOCAL_LLM_URL = os.getenv("LOCAL_LLM_URL", "http://127.0.0.1:8000/v1")
+LOCAL_LLM_URL = os.getenv("LOCAL_LLM_URL", "http://127.0.0.1:8000/v1").rstrip("/")
+SPARK_STORY_PRIMARY_URL = os.getenv("SPARK_STORY_PRIMARY_URL", "http://100.108.210.41:8005/v1").rstrip("/")
+SPARK_STORY_PRIMARY_MODEL = os.getenv("SPARK_STORY_PRIMARY_MODEL", "Qwen/Qwen3-30B-A3B-Instruct-2507-FP8")
+SPARK_STORY_SECONDARY_URL = os.getenv("SPARK_STORY_SECONDARY_URL", "http://100.121.168.32:8005/v1").rstrip("/")
+SPARK_STORY_SECONDARY_MODEL = os.getenv("SPARK_STORY_SECONDARY_MODEL", "nvidia/Gemma-4-31B-IT-NVFP4")
 
 SPARK_IMAGE_URL = os.getenv("SPARK_IMAGE_URL", "http://100.108.210.41:8002")
 SPARK_VISION_URL = os.getenv("SPARK_VISION_URL", "http://100.121.168.32:8003")
@@ -516,14 +520,31 @@ async def _render_story_page_image(
     return {"image_url": None, "node": None, "engine": requested_model, "duration_ms": None}
 
 
+def _get_story_llm_candidates(requested_model: Optional[str]) -> List[tuple]:
+    """Route story generation to DGX Spark 1 (Qwen3-30B-A3B default), DGX Spark 2 (Gemma-4-31B DEV A/B), or Mac oMLX with automatic failover."""
+    req = (requested_model or "").strip().replace("mlx-community/", "")
+    req_low = req.lower()
+
+    primary = (SPARK_STORY_PRIMARY_URL, SPARK_STORY_PRIMARY_MODEL, "dgx-spark-1")
+    secondary = (SPARK_STORY_SECONDARY_URL, SPARK_STORY_SECONDARY_MODEL, "dgx-spark-2")
+    local_default = (LOCAL_LLM_URL, "Qwen2.5-72B-Instruct-8bit", "mac-omlx")
+
+    if not req or req == SPARK_STORY_PRIMARY_MODEL or "qwen3-30b" in req_low:
+        return [primary, secondary, local_default]
+    if req == SPARK_STORY_SECONDARY_MODEL or "gemma-4" in req_low or "gemma4" in req_low:
+        return [secondary, primary, local_default]
+    # Explicit Mac oMLX model selected in DEV Mode (e.g. Qwen2.5-72B-Instruct-8bit or Llama-3.3-70B-Instruct-8bit)
+    return [(LOCAL_LLM_URL, req, "mac-omlx"), primary, secondary]
+
+
 @app.post("/api/forge-story")
 async def forge_story(req: ForgeStoryRequest):
-    """End-to-end illustrated storybook generator: local oMLX LLM writes pages, dual DGX Sparks illustrate them."""
+    """End-to-end illustrated storybook generator: DGX Spark vLLM writes pages (with Mac oMLX fallback), dual DGX Sparks illustrate them."""
     if not req.main_heroes:
         raise HTTPException(status_code=400, detail="At least one main hero is required.")
 
     num_pages = max(2, min(8, int(req.num_pages or 4)))
-    target_llm = (req.llm_model or "Qwen2.5-72B-Instruct-8bit").replace("mlx-community/", "")
+    requested_llm = (req.llm_model or SPARK_STORY_PRIMARY_MODEL).replace("mlx-community/", "")
     participants = req.participants or []
     all_chars = list(req.main_heroes) + list(participants)
 
@@ -559,49 +580,61 @@ async def forge_story(req: ForgeStoryRequest):
         f"1) Every Main Hero must star actively in the story; weave in any Supporting Crew characters naturally.\n"
         f"2) Write exactly {num_pages} pages with a clear beginning, exciting middle, and heartwarming ending.\n"
         f"3) Follow the reader rules for each page's 'text'. Use a brief age-appropriate heading.\n"
-        f"4) Describe one moment in each 'scene_prompt' in this style: {art}. "
-        "Name the featured characters with exact species and markings, action, expression and setting. No text in the image.\n"
+        f"4) Start each 'scene_prompt' with the style ({art}) and a camera shot type (e.g., wide cinematic shot, warm close-up). "
+        "Explicitly name every featured character with their exact species and markings on EVERY page. "
+        "Keep animal/pet characters in natural quadruped animal poses (never human postures like sitting cross-legged or holding hands). No text in the image.\n"
         f"5) 'featured_characters' must list 1-2 character names from the CAST who appear prominently on that page.\n\n"
         f"Return ONLY valid JSON matching this exact schema:\n"
         f'{{"title": "...", "subtitle": "...", "pages": [{{"page_number": 1, "heading": "...", "text": "...", "scene_prompt": "...", "featured_characters": ["..."]}}]}}'
     )
 
-    # Allow the local model more time for longer stories and denser reading levels.
     story_timeout = httpx.Timeout(15.0, read=max(180.0, 60.0 * num_pages))
     story_json = None
-    try:
-        async with httpx.AsyncClient(timeout=story_timeout) as client:
-            llm_res = await client.post(
-                f"{LOCAL_LLM_URL}/chat/completions",
-                json={
-                    "model": target_llm,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    "temperature": 0.75,
-                    "max_tokens": max(2800, 450 * num_pages),
-                },
-            )
-            if llm_res.status_code != 200:
-                raise HTTPException(status_code=llm_res.status_code, detail=f"oMLX error: {llm_res.text[:300]}")
-            raw_content = llm_res.json().get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.IGNORECASE | re.DOTALL).strip()
-            m = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
-            story_json = json.loads(m.group(0) if m else cleaned)
-    except httpx.ConnectError:
+    used_llm = requested_llm
+    used_node = None
+    llm_errors: List[str] = []
+
+    for base_url, model_id, node_label in _get_story_llm_candidates(requested_llm):
+        try:
+            async with httpx.AsyncClient(timeout=story_timeout) as client:
+                llm_res = await client.post(
+                    f"{base_url}/chat/completions",
+                    json={
+                        "model": model_id,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt},
+                        ],
+                        "temperature": 0.75,
+                        "max_tokens": max(2800, 450 * num_pages),
+                    },
+                )
+                if llm_res.status_code != 200:
+                    llm_errors.append(f"{node_label} ({model_id}): HTTP {llm_res.status_code} {llm_res.text[:160]}")
+                    continue
+                raw_content = llm_res.json().get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+                raw_content = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.DOTALL).strip()
+                raw_content = re.sub(r"<\|channel>thought.*?<channel\|>", "", raw_content, flags=re.DOTALL).strip()
+                cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.IGNORECASE | re.DOTALL).strip()
+                m = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+                parsed = json.loads(m.group(0) if m else cleaned)
+                if len(parsed.get("pages") or []) != num_pages:
+                    llm_errors.append(f"{node_label} ({model_id}): expected {num_pages} pages, got {len(parsed.get('pages') or [])}")
+                    continue
+                story_json = parsed
+                used_llm = model_id
+                used_node = node_label
+                break
+        except Exception as err:
+            llm_errors.append(f"{node_label} ({model_id}): {err}")
+
+    if not story_json:
         raise HTTPException(
             status_code=503,
-            detail="Local oMLX LLM server is offline on port 8000. Start oMLX to forge AI stories."
+            detail="All story LLM engines failed or are offline: " + " | ".join(llm_errors[:3])
         )
-    except HTTPException:
-        raise
-    except Exception as parse_err:
-        raise HTTPException(status_code=500, detail=f"Story generation/parsing failed: {parse_err}")
 
     pages_raw = story_json.get("pages") or []
-    if len(pages_raw) != num_pages:
-        raise HTTPException(status_code=502, detail=f"Expected {num_pages} pages, received {len(pages_raw)}. Please forge again.")
 
     # Helper to pick best reference image for a character (prefer 3/4 or Front turnaround, else primary avatar)
     char_ref_map: Dict[str, str] = {}
@@ -660,7 +693,8 @@ async def forge_story(req: ForgeStoryRequest):
         "subtitle": story_json.get("subtitle") or f"A KinTales {req.theme_name} Storybook",
         "reader_profile": req.reader_profile,
         "art_style": req.art_style,
-        "llm_model": target_llm,
+        "llm_model": used_llm,
+        "llm_node": used_node,
         "image_model": req.image_model or "flux2-klein-4b",
         "pages": final_pages,
     }

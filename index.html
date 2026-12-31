@@ -319,7 +319,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
             const [readerProfile, setReaderProfile] = useState('picture');
             const [artStyle, setArtStyle] = useState('auto');
             const [storyPageCount, setStoryPageCount] = useState(4);
-            const [selectedLlmModel, setSelectedLlmModel] = useState('Qwen2.5-72B-Instruct-8bit');
+            const [selectedLlmModel, setSelectedLlmModel] = useState('Qwen/Qwen3-30B-A3B-Instruct-2507-FP8');
             const [forgeStatusMsg, setForgeStatusMsg] = useState('');
             const [readingStory, setReadingStory] = useState(null);
             const [readerPageIdx, setReaderPageIdx] = useState(0);
@@ -1632,10 +1632,10 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         : (heroNames.length === 2 ? `${heroNames[0]} & ${heroNames[1]}` : `${heroNames.slice(0, -1).join(', ')} & ${heroNames[heroNames.length - 1]}`);
                     const fallbackTitle = `${heroTitlePart}'s ${themeObj.name} Adventure`;
 
-                    // 1. Call local KinTales backend /api/forge-story (oMLX LLM + Dual DGX Spark FLUX.2-klein-4B)
+                    // 1. Call local KinTales backend /api/forge-story (DGX Spark vLLM + Dual DGX Spark FLUX.2-klein-4B)
                     const backendUrl = window.KINTALES_CONFIG?.BACKEND_URL || 'http://localhost:8001';
                     const activeImgModel = showDevWidgets ? selectedImageModel : 'flux2-klein-4b';
-                    const activeLlmModel = showDevWidgets ? selectedLlmModel : 'Qwen2.5-72B-Instruct-8bit';
+                    const activeLlmModel = showDevWidgets ? selectedLlmModel : 'Qwen/Qwen3-30B-A3B-Instruct-2507-FP8';
                     const storySettings = { reader_profile: readerProfile, art_style: artStyle };
 
                     const serializeChar = (c) => ({
@@ -2957,7 +2957,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                 />
                             </div>
 
-                            {/* DEV WIDGET: Local oMLX Story Engine Controls */}
+                            {/* DEV WIDGET: DGX Spark & Local Story Engine Controls */}
                             {showDevWidgets && (
                                 <div className={`rounded-2xl border-2 border-dashed p-4 space-y-3 ${isNightMode ? 'border-fuchsia-400/80 bg-fuchsia-950/30' : 'border-fuchsia-500/80 bg-fuchsia-50/80'}`}>
                                     <div className="flex items-center gap-2">
@@ -2965,18 +2965,24 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                             <Cpu className="w-3 h-3" /> DEV
                                         </span>
                                         <span className={`text-xs font-bold uppercase tracking-wider font-mono ${isNightMode ? 'text-fuchsia-300' : 'text-fuchsia-800'}`}>
-                                            Local oMLX Story Engine
+                                            Story Engine (DGX Sparks &amp; Local)
                                         </span>
                                     </div>
                                     <div>
-                                        <label className={`block text-[10px] font-mono uppercase mb-1 ${isNightMode ? 'text-fuchsia-300' : 'text-fuchsia-800'}`}>Story LLM (oMLX)</label>
+                                        <label className={`block text-[10px] font-mono uppercase mb-1 ${isNightMode ? 'text-fuchsia-300' : 'text-fuchsia-800'}`}>Story LLM</label>
                                         <select
                                             value={selectedLlmModel}
                                             onChange={(e) => setSelectedLlmModel(e.target.value)}
                                             className={`w-full p-2 text-xs font-mono rounded-lg border ${isNightMode ? 'bg-slate-900 border-fuchsia-500/50 text-fuchsia-100' : 'bg-white border-fuchsia-300 text-slate-800'}`}
                                         >
-                                            <option value="Qwen2.5-72B-Instruct-8bit">Qwen2.5-72B-Instruct-8bit</option>
-                                            <option value="Llama-3.3-70B-Instruct-8bit">Llama-3.3-70B-Instruct-8bit</option>
+                                            <optgroup label="DGX Spark Cluster (vLLM :8005)">
+                                                <option value="Qwen/Qwen3-30B-A3B-Instruct-2507-FP8">Qwen3-30B-A3B MoE (DGX Spark 1 — Default, ~18s)</option>
+                                                <option value="nvidia/Gemma-4-31B-IT-NVFP4">Gemma-4-31B NVFP4 (DGX Spark 2 — DEV A/B)</option>
+                                            </optgroup>
+                                            <optgroup label="Local Mac (oMLX :8000)">
+                                                <option value="Qwen2.5-72B-Instruct-8bit">Qwen2.5-72B-Instruct-8bit (Mac oMLX)</option>
+                                                <option value="Llama-3.3-70B-Instruct-8bit">Llama-3.3-70B-Instruct-8bit (Mac oMLX)</option>
+                                            </optgroup>
                                         </select>
                                     </div>
                                 </div>
