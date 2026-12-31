@@ -1650,7 +1650,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
 
             const handleDeleteStory = async (storyId, e) => {
                 if (e) e.stopPropagation();
-                if (!window.confirm('Delete this story from The Archive?')) return;
+                if (!window.confirm('Delete this story from Adventure Time Stories?')) return;
                 try {
                     if (!isGuest) {
                         const { error } = await supabase.from('stories').delete().eq('id', storyId);
@@ -2257,7 +2257,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                             <div className="w-16 h-16 rounded-2xl mb-6 flex items-center justify-center bg-slate-200">
                                 <Library className="w-8 h-8 text-slate-600" />
                             </div>
-                            <h2 className="text-2xl font-bold mb-2">The Archive</h2>
+                            <h2 className="text-2xl font-bold mb-2">Adventure Time Stories</h2>
                             <p className={theme.textMuted}>Read your saved stories and series. Access the Treasury for merch.</p>
                             <button onClick={() => setCurrentView('archive')}
                                 className={`mt-6 text-sm font-semibold flex items-center gap-1 ${theme.accentText}`}
@@ -3277,7 +3277,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
 
                     <div className="flex justify-between items-end mb-10">
                         <div>
-                            <h1 className={`text-4xl font-bold mb-2 ${isNightMode ? 'font-sans' : 'font-serif'}`}>The Archive</h1>
+                            <h1 className={`text-4xl font-bold mb-2 ${isNightMode ? 'font-sans' : 'font-serif'}`}>Adventure Time Stories</h1>
                             <p className={theme.textMuted}>Your generated adventures and legendary tales.</p>
                         </div>
                     </div>
