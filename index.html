@@ -223,6 +223,20 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
 
 
 
+        const readerProfiles = {
+            board: ['0–3 · Board Book', 'A few rhythmic words and a big reveal on each page.'],
+            picture: ['3–5 · Picture Book', 'Playful read-aloud lines with surprises at the turn of a page.'],
+            early: ['5–8 · Early Reader', 'Familiar sounds and short sentences for reading independently.'],
+            middle: ['9–12 · Middle Grade', 'A short adventure with tricky choices and cliffhangers.'],
+            ya: ['13+ · Young Adult', 'A short story with a teen voice and layered emotions.'],
+            toon: ['4–6 · First Comic', 'Simple sound effects and a visual punchline.'],
+            juvenile: ['7–9 · Junior Graphic Story', 'Quick exchanges and action from scene to scene.'],
+            graphic: ['10–12 · Middle Grade Graphic Story', 'Cinematic shifts and thoughtful pauses.'],
+            ya_comic: ['13+ · Young Adult Comic', 'Expressive dialogue, subtext and visual symbolism.']
+        };
+        const comicProfiles = ['toon', 'juvenile', 'graphic', 'ya_comic'];
+        const artStyles = { auto: 'Match the reader', '3d': '3D animation', watercolor: 'Watercolor', ink: 'Comic ink', paper: 'Cut paper' };
+
         function App() {
             // Global State
             const [isNightMode, setIsNightMode] = useState(false);
@@ -302,6 +316,8 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
             const [selectedTheme, setSelectedTheme] = useState(null);
             const [selectedTrackId, setSelectedTrackId] = useState('');
             const [storyIdea, setStoryIdea] = useState('');
+            const [readerProfile, setReaderProfile] = useState('picture');
+            const [artStyle, setArtStyle] = useState('auto');
             const [storyPageCount, setStoryPageCount] = useState(4);
             const [selectedLlmModel, setSelectedLlmModel] = useState('Qwen2.5-72B-Instruct-8bit');
             const [forgeStatusMsg, setForgeStatusMsg] = useState('');
@@ -401,6 +417,8 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                             return {
                                 ...s,
                                 subtitle: savedBook.subtitle || '',
+                                reader_profile: savedBook.reader_profile,
+                                art_style: savedBook.art_style,
                                 pages: savedBook.pages || [],
                                 llm_model: savedBook.llm_model || '',
                                 hero: {
@@ -1618,7 +1636,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                     const backendUrl = window.KINTALES_CONFIG?.BACKEND_URL || 'http://localhost:8001';
                     const activeImgModel = showDevWidgets ? selectedImageModel : 'flux2-klein-4b';
                     const activeLlmModel = showDevWidgets ? selectedLlmModel : 'Qwen2.5-72B-Instruct-8bit';
-                    const pagesToGen = showDevWidgets ? storyPageCount : 4;
+                    const storySettings = { reader_profile: readerProfile, art_style: artStyle };
 
                     const serializeChar = (c) => ({
                         name: c.name,
@@ -1642,7 +1660,8 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                             theme_name: themeObj.name,
                             track_name: trackObj?.name || null,
                             story_idea: storyIdea.trim() || null,
-                            num_pages: pagesToGen,
+                            num_pages: storyPageCount,
+                            ...storySettings,
                             llm_model: activeLlmModel,
                             image_model: activeImgModel
                         })
@@ -1667,6 +1686,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                             participants: participantList,
                             title: title,
                             subtitle: subtitle,
+                            ...storySettings,
                             pages: forgedPages,
                             llm_model: forged.llm_model || activeLlmModel,
                             theme_id: themeObj.id,
@@ -1735,6 +1755,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         const pagesMap = JSON.parse(localStorage.getItem(pagesKey) || '{}');
                         pagesMap[storyResult.id] = {
                             subtitle,
+                            ...storySettings,
                             pages: forgedPages,
                             llm_model: forged.llm_model || activeLlmModel,
                             main_hero_ids: selectedHeroes,
@@ -1748,6 +1769,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                     const newStory = {
                         ...storyResult,
                         subtitle,
+                        ...storySettings,
                         pages: forgedPages,
                         llm_model: forged.llm_model || activeLlmModel,
                         hero: { ...storyResult.character, image: hero.avatar || hero.image || storyResult.character?.emoji_icon || '✨' },
@@ -2718,6 +2740,9 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                 </div>
             );
 
+            const forgeSelect = `block w-full mt-2 p-3 rounded-xl border text-sm font-semibold focus:ring-2 focus:ring-cyan-500 ${isNightMode
+                ? 'bg-slate-900 border-slate-600 text-slate-100' : 'bg-amber-50 border-amber-200 text-slate-800'}`;
+
             const AdventureForge = () => (
                 <div className="max-w-5xl mx-auto p-6 animate-fade-in pb-24">
                     <div className="flex items-center gap-2 mb-8 text-sm cursor-pointer hover:opacity-80" onClick={() =>
@@ -2885,15 +2910,39 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                 </div>
                             </div>
 
-                            <div className={`p-6 rounded-2xl border ${theme.card}`}>
-                                <h3 className="font-bold mb-4">Story Format</h3>
-                                <div className={`flex p-1 rounded-xl bg-black/5`}>
-                                    <div className={`flex-1 py-3 rounded-lg font-bold text-sm text-center ${isNightMode
-                                        ? 'bg-slate-700 shadow-sm text-cyan-400' : 'bg-white shadow-sm text-rose-500'}`}>
-                                        Storybook (Kids)
-                                    </div>
+                            <fieldset disabled={isGenerating} className={`min-w-0 p-5 rounded-2xl border space-y-4 ${theme.card}`}>
+                                <div>
+                                    <label htmlFor="forge-reader" className="font-bold flex items-center gap-2">
+                                        <BookOpen className={`w-5 h-5 ${theme.accentText}`} /> Who’s Reading?
+                                    </label>
+                                    <select id="forge-reader" aria-describedby="reader-hint" className={forgeSelect}
+                                        value={readerProfile} onChange={e => setReaderProfile(e.target.value)}>
+                                        {['Storybooks', 'Comics'].map(group => (
+                                            <optgroup key={group} label={group}>
+                                                {Object.entries(readerProfiles)
+                                                    .filter(([key]) => comicProfiles.includes(key) === (group === 'Comics'))
+                                                    .map(([key, [label]]) => <option key={key} value={key}>Ages {label}</option>)}
+                                            </optgroup>
+                                        ))}
+                                    </select>
+                                    <p id="reader-hint" aria-live="polite" className={`mt-2 text-sm ${theme.textMuted}`}>
+                                        {readerProfiles[readerProfile][1]}
+                                        {comicProfiles.includes(readerProfile) && ' One panel per page, with dialogue or captions below the art.'}
+                                    </p>
                                 </div>
-                            </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <label className="text-sm font-bold">Illustration Style
+                                        <select className={forgeSelect} value={artStyle} onChange={e => setArtStyle(e.target.value)}>
+                                            {Object.entries(artStyles).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+                                        </select>
+                                    </label>
+                                    <label className="text-sm font-bold">Tale Length
+                                        <select className={forgeSelect} value={storyPageCount} onChange={e => setStoryPageCount(Number(e.target.value))}>
+                                            {[4, 6, 8].map(n => <option key={n} value={n}>{n} pages</option>)}
+                                        </select>
+                                    </label>
+                                </div>
+                            </fieldset>
 
                             {/* Story Idea / Twist (Optional) */}
                             <div className={`p-6 rounded-2xl border ${theme.card}`}>
@@ -2919,30 +2968,16 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                             Local oMLX Story Engine
                                         </span>
                                     </div>
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <div>
-                                            <label className={`block text-[10px] font-mono uppercase mb-1 ${isNightMode ? 'text-fuchsia-300' : 'text-fuchsia-800'}`}>Story LLM (oMLX)</label>
-                                            <select
-                                                value={selectedLlmModel}
-                                                onChange={(e) => setSelectedLlmModel(e.target.value)}
-                                                className={`w-full p-2 text-xs font-mono rounded-lg border ${isNightMode ? 'bg-slate-900 border-fuchsia-500/50 text-fuchsia-100' : 'bg-white border-fuchsia-300 text-slate-800'}`}
-                                            >
-                                                <option value="Qwen2.5-72B-Instruct-8bit">Qwen2.5-72B-Instruct-8bit</option>
-                                                <option value="Llama-3.3-70B-Instruct-8bit">Llama-3.3-70B-Instruct-8bit</option>
-                                            </select>
-                                        </div>
-                                        <div>
-                                            <label className={`block text-[10px] font-mono uppercase mb-1 ${isNightMode ? 'text-fuchsia-300' : 'text-fuchsia-800'}`}>Illustrated Pages</label>
-                                            <select
-                                                value={storyPageCount}
-                                                onChange={(e) => setStoryPageCount(Number(e.target.value))}
-                                                className={`w-full p-2 text-xs font-mono rounded-lg border ${isNightMode ? 'bg-slate-900 border-fuchsia-500/50 text-fuchsia-100' : 'bg-white border-fuchsia-300 text-slate-800'}`}
-                                            >
-                                                <option value={4}>4 Pages (~25s)</option>
-                                                <option value={6}>6 Pages (~35s)</option>
-                                                <option value={8}>8 Pages (~45s)</option>
-                                            </select>
-                                        </div>
+                                    <div>
+                                        <label className={`block text-[10px] font-mono uppercase mb-1 ${isNightMode ? 'text-fuchsia-300' : 'text-fuchsia-800'}`}>Story LLM (oMLX)</label>
+                                        <select
+                                            value={selectedLlmModel}
+                                            onChange={(e) => setSelectedLlmModel(e.target.value)}
+                                            className={`w-full p-2 text-xs font-mono rounded-lg border ${isNightMode ? 'bg-slate-900 border-fuchsia-500/50 text-fuchsia-100' : 'bg-white border-fuchsia-300 text-slate-800'}`}
+                                        >
+                                            <option value="Qwen2.5-72B-Instruct-8bit">Qwen2.5-72B-Instruct-8bit</option>
+                                            <option value="Llama-3.3-70B-Instruct-8bit">Llama-3.3-70B-Instruct-8bit</option>
+                                        </select>
                                     </div>
                                 </div>
                             )}
@@ -3084,6 +3119,12 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                             <h2 className={`text-xl sm:text-2xl font-bold ${isNightMode ? 'font-sans' : 'font-serif'}`}>
                                                 {readingStory.title}
                                             </h2>
+                                            {readerProfiles[readingStory.reader_profile] && (
+                                                <p className={`text-xs font-semibold ${theme.accentText}`}>
+                                                    Ages {readerProfiles[readingStory.reader_profile][0]}
+                                                    {readingStory.art_style !== 'auto' && artStyles[readingStory.art_style] && ' · ' + artStyles[readingStory.art_style]}
+                                                </p>
+                                            )}
                                             {readingStory.subtitle && (
                                                 <p className={`text-xs ${theme.textMuted}`}>{readingStory.subtitle}</p>
                                             )}
@@ -3130,7 +3171,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                                             </span>
                                                         )}
                                                     </div>
-                                                    <p className={`text-base sm:text-lg leading-relaxed ${isNightMode ? 'font-sans text-slate-200' : 'font-serif text-slate-800'}`}>
+                                                    <p className={`whitespace-pre-line leading-relaxed ${['board', 'toon'].includes(readingStory.reader_profile) ? 'text-2xl font-bold' : 'text-base sm:text-lg'} ${isNightMode ? 'font-sans text-slate-200' : 'font-serif text-slate-800'}`}>
                                                         {currentPage?.text}
                                                     </p>
                                                 </div>
