@@ -17,6 +17,7 @@ fi
 # Kill any previous processes on 8001 or 3000
 pkill -f "main:app.*8001" 2>/dev/null
 pkill -f "http.server 3000" 2>/dev/null
+pkill -f "uvicorn kintales_frontend:app.*3000" 2>/dev/null
 
 # 1. Start Backend on Port 8001
 echo "Starting KinTales Backend on http://127.0.0.1:8001..."
@@ -27,9 +28,9 @@ echo "Backend running (PID: $BACKEND_PID, logs: backend/backend.log)"
 
 # 2. Start Frontend Server on Port 3000
 echo "Starting KinTales Frontend on http://localhost:3000..."
-cd "$DIR"
-python3 -m http.server 3000 > "$DIR/frontend.log" 2>&1 &
+"$DIR/backend/.venv/bin/python" -m uvicorn kintales_frontend:app --host 127.0.0.1 --port 3000 > "$DIR/frontend.log" 2>&1 &
 FRONTEND_PID=$!
+cd "$DIR"
 echo "Frontend running (PID: $FRONTEND_PID, logs: frontend.log)"
 
 sleep 1

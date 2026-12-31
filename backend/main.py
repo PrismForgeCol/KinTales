@@ -2,11 +2,13 @@ import os
 from typing import Literal, Optional, Dict, Any, List
 import itertools
 import threading
-from fastapi import FastAPI, BackgroundTasks, Request, HTTPException
+from fastapi import FastAPI, BackgroundTasks, Depends, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, StrictBool, StrictInt, model_validator
 from supabase import create_client, Client
+from supabase_auth.errors import AuthApiError, AuthError, AuthInvalidJwtError, AuthSessionMissingError
 from dotenv import load_dotenv
 import httpx
 import uuid
@@ -792,13 +794,50 @@ async def _call_story_llm_simple(
     raise HTTPException(status_code=503, detail="No story LLM available for feedback processing: " + " | ".join(errors))
 
 
-@app.get("/api/learned-skills")
+# Same DEV account as the reader. Only Supabase's verified identity is authoritative.
+DEV_EMAILS = frozenset({"info@prismforge.studio"})
+feedback_bearer = HTTPBearer(auto_error=False)
+
+
+def require_feedback_dev(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(feedback_bearer),
+) -> None:
+    """Check the current Supabase user before accessing the shared editorial rules."""
+    unauthenticated = HTTPException(
+        status_code=401, detail="Sign in again to use DEV feedback.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    unavailable = HTTPException(status_code=503, detail="Cannot verify DEV access right now. Try again later.")
+    if not credentials or not credentials.credentials.strip():
+        raise unauthenticated
+    if supabase is None:
+        raise unavailable
+    try:
+        # Passing a token explicitly avoids using or modifying the shared client's session.
+        result = supabase.auth.get_user(jwt=credentials.credentials.strip())
+    except (AuthInvalidJwtError, AuthSessionMissingError):
+        raise unauthenticated from None
+    except AuthApiError as exc:
+        if exc.status in (400, 401, 403, 404, 422):
+            raise unauthenticated from None
+        raise unavailable from None
+    except (AuthError, httpx.HTTPError, ValueError):
+        raise unavailable from None
+
+    user = result.user if result else None
+    if not user or not user.id:
+        raise unauthenticated
+    if user.is_anonymous or not user.email_confirmed_at or (user.email or "").strip().lower() not in DEV_EMAILS:
+        raise HTTPException(status_code=403, detail="A verified KinTales DEV account is required.")
+
+
+@app.get("/api/learned-skills", dependencies=[Depends(require_feedback_dev)])
 async def get_learned_skills():
     """Return active learned writing/image skills and [OTHER] product notes."""
     return {"status": "ok", "skills": load_all_skills()}
 
 
-@app.post("/api/story-feedback")
+@app.post("/api/story-feedback", dependencies=[Depends(require_feedback_dev)])
 async def submit_story_feedback(req: StoryFeedbackRequest):
     """Apply page-level [IMAGE]/[WRITING] corrections immediately and distill reusable skills for future stories."""
     parsed = parse_feedback_tags(req.feedback)

@@ -7,3 +7,4 @@ backend/.env
 backend/.venv/
 backend/__pycache__/
 *.log
+knowledge/feedback_log.jsonl

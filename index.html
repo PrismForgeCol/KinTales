@@ -1672,7 +1672,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
             };
 
             const handleSubmitStoryFeedback = async (scope) => {
-                if (!readingStory) return;
+                if (!readingStory || !showDevWidgets || isGuest) return;
                 const rawFeedback = scope === 'page' ? pageFeedbackText : storyFeedbackText;
                 if (!rawFeedback || !rawFeedback.replace(/\[\s*(IMAGE|WRITING|OTHER)\s*\]\s*:?/gi, '').trim()) {
                     const msg = 'Please add feedback under [IMAGE], [WRITING], or [OTHER] before submitting.';
@@ -1719,9 +1719,17 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
 
                 try {
                     const backendUrl = window.KINTALES_CONFIG?.BACKEND_URL || 'http://localhost:8001';
+                    const { data: { session: activeSession }, error: sessionError } = await supabase.auth.getSession();
+                    if (sessionError || !activeSession?.access_token || activeSession.user.id !== session?.user?.id) {
+                        throw new Error('Sign in again with your DEV account to submit feedback.');
+                    }
                     const res = await fetch(`${backendUrl}/api/story-feedback`, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        redirect: 'error',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${activeSession.access_token}`
+                        },
                         body: JSON.stringify({
                             scope,
                             feedback: rawFeedback,
@@ -3496,7 +3504,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                                         disabled={isSubmittingPageFeedback}
                                                         className="px-4 py-2 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 disabled:opacity-50 text-white font-mono text-xs font-bold flex items-center gap-2 transition-colors shadow"
                                                     >
-                                                        {isSubmittingPageFeedback ? <Loader className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                                                        {isSubmittingPageFeedback ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                                                         {isSubmittingPageFeedback ? 'Updating Page & Learning…' : 'Submit Page Feedback'}
                                                     </button>
                                                 </div>
@@ -3545,7 +3553,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                                         disabled={isSubmittingStoryFeedback}
                                                         className="px-4 py-2 rounded-xl bg-fuchsia-700 hover:bg-fuchsia-600 disabled:opacity-50 text-white font-mono text-xs font-bold flex items-center gap-2 transition-colors shadow"
                                                     >
-                                                        {isSubmittingStoryFeedback ? <Loader className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                                                        {isSubmittingStoryFeedback ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                                                         {isSubmittingStoryFeedback ? 'Saving & Learning…' : 'Submit End-of-Story Feedback'}
                                                     </button>
                                                 </div>
