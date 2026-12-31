@@ -223,21 +223,47 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
 
 
 
-        const readerProfiles = {
-            board: ['0–3 · Board Book', 'A few rhythmic words and a big reveal on each page.'],
-            picture: ['3–5 · Picture Book', 'Playful read-aloud lines with surprises at the turn of a page.'],
-            early: ['5–8 · Early Reader', 'Familiar sounds and short sentences for reading independently.'],
-            middle: ['9–12 · Middle Grade', 'A short adventure with tricky choices and cliffhangers.'],
-            ya: ['13+ · Young Adult', 'A short story with a teen voice and layered emotions.'],
-            toon: ['4–6 · First Comic', 'Simple sound effects and a visual punchline.'],
-            juvenile: ['7–9 · Junior Graphic Story', 'Quick exchanges and action from scene to scene.'],
-            graphic: ['10–12 · Middle Grade Graphic Story', 'Cinematic shifts and thoughtful pauses.'],
-            ya_comic: ['13+ · Young Adult Comic', 'Expressive dialogue, subtext and visual symbolism.']
-        };
-        const comicProfiles = ['toon', 'juvenile', 'graphic', 'ya_comic'];
+        // Store new editions separately from the small legacy localStorage archive.
+        // Inline image fallbacks can exceed the browser's localStorage quota in one book.
+        const bookStore = (key, operation, book) => new Promise((resolve, reject) => {
+            const open = indexedDB.open('kintales-books', 1);
+            open.onupgradeneeded = () => open.result.createObjectStore('editions');
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+                const db = open.result;
+                const tx = db.transaction('editions', operation === 'get' ? 'readonly' : 'readwrite');
+                const store = tx.objectStore('editions');
+                const request = operation === 'put' ? store.put(book, key) : store[operation](key);
+                tx.oncomplete = () => resolve(request.result);
+                tx.onabort = () => reject(tx.error);
+                db.close();
+            };
+        });
+
+        async function readEdition(response, onProgress) {
+            if (!response.headers.get('content-type')?.includes('application/x-ndjson')) return response.json();
+            const stream = response.body.pipeThrough(new TextDecoderStream()).getReader();
+            let buffer = '';
+            while (true) {
+                const { value, done } = await stream.read();
+                buffer += value || '';
+                const lines = buffer.split('\n');
+                buffer = lines.pop();
+                if (done && buffer) lines.push(buffer);
+                for (const line of lines) {
+                    if (!line.trim()) continue;
+                    const event = JSON.parse(line);
+                    if (event.error) throw new Error(event.error);
+                    if (event.progress) onProgress(event.progress);
+                    if (event.pages) return event;
+                }
+                if (done) throw new Error('The connection closed before the book was complete.');
+            }
+        }
+
         const artStyles = { auto: 'Match the reader', '3d': '3D animation', watercolor: 'Watercolor', ink: 'Comic ink', paper: 'Cut paper' };
 
-        function App() {
+        function App({ readerProfiles }) {
             // Global State
             const [isNightMode, setIsNightMode] = useState(false);
             const [currentView, setCurrentView] = useState('landing'); // landing, auth, hub, heroes, forge, archive
@@ -318,7 +344,24 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
             const [storyIdea, setStoryIdea] = useState('');
             const [readerProfile, setReaderProfile] = useState('picture');
             const [artStyle, setArtStyle] = useState('auto');
-            const [storyPageCount, setStoryPageCount] = useState(4);
+            const edition = readerProfiles[readerProfile];
+            const isComic = edition.format === 'comic';
+            const [lengthOverride, setLengthOverride] = useState(null);
+            const [testLength, setTestLength] = useState(null);
+            const testing = showDevWidgets && testLength !== null;
+            const storyPageCount = testing ? testLength : (lengthOverride ?? edition.recommended);
+            const storyLength = storyPageCount - (testing ? 0 : edition.reserve);
+            const panelCount = isComic ? Array.from({ length: storyLength },
+                (_, i) => edition.panels[i % edition.panels.length]).reduce((a, b) => a + b, 0) : 0;
+
+            const chooseReader = profile => {
+                setReaderProfile(profile);
+                setLengthOverride(null);
+                setTestLength(null);
+            };
+            useEffect(() => {
+                if (!showDevWidgets || currentView !== 'forge') setTestLength(null);
+            }, [showDevWidgets, currentView, session?.user?.id]);
             const [selectedLlmModel, setSelectedLlmModel] = useState('Qwen/Qwen3-30B-A3B-Instruct-2507-FP8');
             const [forgeStatusMsg, setForgeStatusMsg] = useState('');
             const [readingStory, setReadingStory] = useState(null);
@@ -329,6 +372,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                 const onKey = (e) => {
                     const total = (readingStory.pages || []).length;
                     if (e.key === 'Escape') setReadingStory(null);
+                    else if (e.target.tagName === 'SELECT') return;
                     else if (e.key === 'ArrowRight' && readerPageIdx < total - 1) setReaderPageIdx(p => p + 1);
                     else if (e.key === 'ArrowLeft' && readerPageIdx > 0) setReaderPageIdx(p => p - 1);
                 };
@@ -412,12 +456,16 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                             turnarounds: localTurnarounds[c.id] || []
                         }));
 
-                        const mappedStories = storiesResponse.data.map(s => {
-                            const savedBook = localStoryPages[s.id] || {};
+                        const mappedStories = await Promise.all(storiesResponse.data.map(async s => {
+                            const savedBook = localStoryPages[s.id] ||
+                                await bookStore(`${session.user.id}:${s.id}`, 'get').catch(() => null) || {};
                             return {
                                 ...s,
                                 subtitle: savedBook.subtitle || '',
                                 reader_profile: savedBook.reader_profile,
+                                book_format: savedBook.book_format,
+                                test_mode: savedBook.test_mode,
+                                missing_images: savedBook.missing_images,
                                 art_style: savedBook.art_style,
                                 pages: savedBook.pages || [],
                                 llm_model: savedBook.llm_model || '',
@@ -428,19 +476,9 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                 theme: themes.find(t => t.id === s.theme_id) || themes[0],
                                 date: new Date(s.created_at).toLocaleDateString()
                             };
-                        });
+                        }));
 
-                        const emptyStoryIds = mappedStories
-                            .filter(s => !s.pages || s.pages.length === 0)
-                            .map(s => s.id);
-
-                        if (emptyStoryIds.length > 0) {
-                            supabase.from('stories').delete().in('id', emptyStoryIds).then(({ error }) => {
-                                if (error) console.warn('Could not delete empty archived stories:', error);
-                                else console.log(`Cleaned up ${emptyStoryIds.length} empty archived story record(s)`);
-                            });
-                        }
-
+                        // A book cached on another device is not an empty database record.
                         const validStories = mappedStories.filter(s => s.pages && s.pages.length > 0);
 
                         setCharacters(mappedChars);
@@ -1601,6 +1639,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         try {
                             const pagesKey = `kintales_story_pages_${session.user.id}`;
                             const map = JSON.parse(localStorage.getItem(pagesKey) || '{}');
+                            await bookStore(`${session.user.id}:${storyId}`, 'delete');
                             delete map[storyId];
                             localStorage.setItem(pagesKey, JSON.stringify(map));
                         } catch (_) {}
@@ -1616,7 +1655,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
             const handleForgeStory = async () => {
                 if (selectedHeroes.length === 0 || !selectedTheme || !session?.user) return;
                 setIsGenerating(true);
-                setForgeStatusMsg('✍️ Writing your story with local oMLX AI & illustrating pages on DGX Sparks...');
+                setForgeStatusMsg(`Preparing your ${storyPageCount}-page ${isComic ? 'comic book' : 'storybook'}…`);
 
                 try {
                     const mainHeroList = selectedHeroes.map(id => characters.find(c => c.id === id)).filter(Boolean);
@@ -1636,7 +1675,10 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                     const backendUrl = window.KINTALES_CONFIG?.BACKEND_URL || 'http://localhost:8001';
                     const activeImgModel = showDevWidgets ? selectedImageModel : 'flux2-klein-4b';
                     const activeLlmModel = showDevWidgets ? selectedLlmModel : 'Qwen/Qwen3-30B-A3B-Instruct-2507-FP8';
-                    const storySettings = { reader_profile: readerProfile, art_style: artStyle };
+                    const storySettings = {
+                        reader_profile: readerProfile, art_style: artStyle,
+                        book_format: edition.format, num_pages: storyPageCount, test_mode: testing
+                    };
 
                     const serializeChar = (c) => ({
                         name: c.name,
@@ -1650,17 +1692,15 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         turnarounds: c.turnarounds || []
                     });
 
-                    let forged = null;
                     const forgeRes = await fetch(`${backendUrl}/api/forge-story`, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/x-ndjson' },
                         body: JSON.stringify({
                             main_heroes: mainHeroList.map(serializeChar),
                             participants: participantList.map(serializeChar),
                             theme_name: themeObj.name,
                             track_name: trackObj?.name || null,
                             story_idea: storyIdea.trim() || null,
-                            num_pages: storyPageCount,
                             ...storySettings,
                             llm_model: activeLlmModel,
                             image_model: activeImgModel
@@ -1671,9 +1711,13 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         const errTxt = await forgeRes.text();
                         throw new Error(`Story Forge API error (${forgeRes.status}): ${errTxt.slice(0, 200)}`);
                     }
-                    forged = await forgeRes.json();
+                    const forged = await readEdition(forgeRes, setForgeStatusMsg);
+                    if (forged.pages?.length !== storyPageCount) {
+                        throw new Error(`Expected ${storyPageCount} pages, received ${forged.pages?.length || 0}. The incomplete edition was not saved.`);
+                    }
+                    storySettings.missing_images = forged.missing_images || 0;
                     const title = forged.title || fallbackTitle;
-                    const subtitle = forged.subtitle || `A KinTales ${themeObj.name} Storybook`;
+                    const subtitle = forged.subtitle || `A KinTales ${themeObj.name} ${isComic ? 'Comic Book' : 'Storybook'}`;
                     const forgedPages = forged.pages || [];
 
                     if (isGuest) {
@@ -1751,19 +1795,14 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
 
                     // Persist generated pages & cast locally so stories stay readable across reloads
                     try {
-                        const pagesKey = `kintales_story_pages_${session.user.id}`;
-                        const pagesMap = JSON.parse(localStorage.getItem(pagesKey) || '{}');
-                        pagesMap[storyResult.id] = {
-                            subtitle,
-                            ...storySettings,
-                            pages: forgedPages,
+                        await bookStore(`${session.user.id}:${storyResult.id}`, 'put', {
+                            subtitle, ...storySettings, pages: forgedPages,
                             llm_model: forged.llm_model || activeLlmModel,
-                            main_hero_ids: selectedHeroes,
-                            participant_ids: selectedParticipants
-                        };
-                        localStorage.setItem(pagesKey, JSON.stringify(pagesMap));
+                            main_hero_ids: selectedHeroes, participant_ids: selectedParticipants
+                        });
                     } catch (e) {
                         console.warn('Could not cache story pages:', e);
+                        alert('Your book is open for this session only. This browser could not save its pages. Check available storage before leaving.');
                     }
 
                     const newStory = {
@@ -1972,7 +2011,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         <div className={`p-6 rounded-2xl border ${theme.card}`}>
                             <Map className={`w-10 h-10 mb-4 ${theme.accentText}`} />
                             <h3 className="text-xl font-bold mb-2">2. Choose Your Realm</h3>
-                            <p className={theme.textMuted}>Select themes from Treasure Hunter to Sci-Fi Graphic Novels.</p>
+                            <p className={theme.textMuted}>Create personalized storybooks and comic books, from treasure hunts to space adventures.</p>
                         </div>
                         <div className={`p-6 rounded-2xl border ${theme.card}`}>
                             <BookOpen className={`w-10 h-10 mb-4 ${theme.accentText}`} />
@@ -2604,7 +2643,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                         <Camera className="w-5 h-5" /> Visual Archive
                                     </h3>
                                     <p className={`text-sm mb-4 ${theme.textMuted}`}>Upload 5-10 images of a single person or pet from
-                                        different angles for the best Graphic Novel results.</p>
+                                        different angles for consistent storybook and comic illustrations.</p>
 
                                     <div onClick={() => fileInputRef.current?.click()}
                                         className={`w-full h-48 rounded-xl border-2 border-dashed flex flex-col items-center justify-center
@@ -2744,7 +2783,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                 ? 'bg-slate-900 border-slate-600 text-slate-100' : 'bg-amber-50 border-amber-200 text-slate-800'}`;
 
             const AdventureForge = () => (
-                <div className="max-w-5xl mx-auto p-6 animate-fade-in pb-24">
+                <div className="max-w-5xl mx-auto p-6 animate-fade-in pb-36">
                     <div className="flex items-center gap-2 mb-8 text-sm cursor-pointer hover:opacity-80" onClick={() =>
                         setCurrentView('hub')}>
                         <ChevronRight className="w-4 h-4 rotate-180" /> Back to Hub
@@ -2911,37 +2950,48 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                             </div>
 
                             <fieldset disabled={isGenerating} className={`min-w-0 p-5 rounded-2xl border space-y-4 ${theme.card}`}>
+                                <legend className="sr-only">Book settings</legend>
                                 <div>
-                                    <label htmlFor="forge-reader" className="font-bold flex items-center gap-2">
-                                        <BookOpen className={`w-5 h-5 ${theme.accentText}`} /> Who’s Reading?
+                                    <label htmlFor="forge-format" className="font-bold flex items-center gap-2">
+                                        <BookOpen className={`w-5 h-5 ${theme.accentText}`} /> Book Format
                                     </label>
-                                    <select id="forge-reader" aria-describedby="reader-hint" className={forgeSelect}
-                                        value={readerProfile} onChange={e => setReaderProfile(e.target.value)}>
-                                        {['Storybooks', 'Comics'].map(group => (
-                                            <optgroup key={group} label={group}>
-                                                {Object.entries(readerProfiles)
-                                                    .filter(([key]) => comicProfiles.includes(key) === (group === 'Comics'))
-                                                    .map(([key, [label]]) => <option key={key} value={key}>Ages {label}</option>)}
-                                            </optgroup>
-                                        ))}
+                                    <select id="forge-format" className={forgeSelect} value={edition.format}
+                                        onChange={e => chooseReader(e.target.value === 'comic' ? 'juvenile' : 'picture')}>
+                                        <option value="storybook">Storybook</option>
+                                        <option value="comic">Comic Book</option>
                                     </select>
-                                    <p id="reader-hint" aria-live="polite" className={`mt-2 text-sm ${theme.textMuted}`}>
-                                        {readerProfiles[readerProfile][1]}
-                                        {comicProfiles.includes(readerProfile) && ' One panel per page, with dialogue or captions below the art.'}
+                                </div>
+                                <div>
+                                    <label htmlFor="forge-reader" className="font-bold">Who’s Reading?</label>
+                                    <select id="forge-reader" aria-describedby="reader-hint" className={forgeSelect}
+                                        value={readerProfile} onChange={e => chooseReader(e.target.value)}>
+                                        {Object.entries(readerProfiles)
+                                            .filter(([, profile]) => profile.format === edition.format)
+                                            .map(([key, profile]) => <option key={key} value={key}>Ages {profile.label}</option>)}
+                                    </select>
+                                    <p id="reader-hint" aria-live="polite" className={`mt-2 text-sm ${theme.textMuted}`}>{edition.hint}</p>
+                                </div>
+                                <div>
+                                    <label htmlFor="forge-length" className="text-sm font-bold">Tale Length</label>
+                                    <select id="forge-length" className={forgeSelect} disabled={testing}
+                                        aria-describedby="length-hint" value={lengthOverride ?? edition.recommended}
+                                        onChange={e => setLengthOverride(Number(e.target.value))}>
+                                        {edition.pages.map(n => <option key={n} value={n}>
+                                            {n} pages{n === edition.recommended ? ' · Recommended' : ''}
+                                        </option>)}
+                                    </select>
+                                    <p id="length-hint" aria-live="polite" className={`mt-2 text-sm ${theme.textMuted}`}>
+                                        {testing ? `Test only · ${testLength} pages` :
+                                            `${storyLength} story pages + ${edition.reserve} other interior pages. Cover excluded.`}
+                                        {isComic && ` ${panelCount} panels in all.`}
+                                        {storyPageCount >= 160 && ' Full-length novels can take a while. Keep this tab open.'}
                                     </p>
                                 </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <label className="text-sm font-bold">Illustration Style
-                                        <select className={forgeSelect} value={artStyle} onChange={e => setArtStyle(e.target.value)}>
-                                            {Object.entries(artStyles).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-                                        </select>
-                                    </label>
-                                    <label className="text-sm font-bold">Tale Length
-                                        <select className={forgeSelect} value={storyPageCount} onChange={e => setStoryPageCount(Number(e.target.value))}>
-                                            {[4, 6, 8].map(n => <option key={n} value={n}>{n} pages</option>)}
-                                        </select>
-                                    </label>
-                                </div>
+                                <label className="block text-sm font-bold">Illustration Style
+                                    <select className={forgeSelect} value={artStyle} onChange={e => setArtStyle(e.target.value)}>
+                                        {Object.entries(artStyles).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+                                    </select>
+                                </label>
                             </fieldset>
 
                             {/* Story Idea / Twist (Optional) */}
@@ -2968,6 +3018,13 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                             Story Engine (DGX Sparks &amp; Local)
                                         </span>
                                     </div>
+                                    <label className="block text-sm font-bold">Test length
+                                        <select id="forge-test-length" className={forgeSelect} disabled={isGenerating}
+                                            value={testLength ?? ''} onChange={e => setTestLength(Number(e.target.value) || null)}>
+                                            <option value="">Off · Use Tale Length</option>
+                                            {[4, 6, 8].map(n => <option key={n} value={n}>{n} pages · Test only</option>)}
+                                        </select>
+                                    </label>
                                     <div>
                                         <label className={`block text-[10px] font-mono uppercase mb-1 ${isNightMode ? 'text-fuchsia-300' : 'text-fuchsia-800'}`}>Story LLM</label>
                                         <select
@@ -2976,7 +3033,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                             className={`w-full p-2 text-xs font-mono rounded-lg border ${isNightMode ? 'bg-slate-900 border-fuchsia-500/50 text-fuchsia-100' : 'bg-white border-fuchsia-300 text-slate-800'}`}
                                         >
                                             <optgroup label="DGX Spark Cluster (vLLM :8005)">
-                                                <option value="Qwen/Qwen3-30B-A3B-Instruct-2507-FP8">Qwen3-30B-A3B MoE (DGX Spark 1 — Default, ~18s)</option>
+                                                <option value="Qwen/Qwen3-30B-A3B-Instruct-2507-FP8">Qwen3-30B-A3B MoE (DGX Spark 1 — Default)</option>
                                                 <option value="nvidia/Gemma-4-31B-IT-NVFP4">Gemma-4-31B NVFP4 (DGX Spark 2 — DEV A/B)</option>
                                             </optgroup>
                                             <optgroup label="Local Mac (oMLX :8000)">
@@ -3012,12 +3069,12 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                     <div className={`fixed bottom-0 left-0 w-full p-4 border-t backdrop-blur-md flex flex-col items-center gap-2 z-50 ${isNightMode
                         ? 'bg-slate-900/90 border-slate-800' : 'bg-white/90 border-amber-200'}`}>
                         {isGenerating && forgeStatusMsg && (
-                            <p className={`text-xs font-semibold animate-pulse ${isNightMode ? 'text-cyan-300' : 'text-rose-600'}`}>
-                                {forgeStatusMsg}
+                            <p role="status" className={`text-xs text-center font-semibold animate-pulse ${isNightMode ? 'text-cyan-300' : 'text-rose-600'}`}>
+                                {forgeStatusMsg} Keep this tab open.
                             </p>
                         )}
-                        <button onClick={handleForgeStory} disabled={selectedHeroes.length === 0 || !selectedTheme || isGenerating} className={`px-12
-            py-4 rounded-full text-xl font-bold shadow-lg transition-transform hover:scale-105 flex items-center gap-3
+                        <button onClick={handleForgeStory} disabled={selectedHeroes.length === 0 || !selectedTheme || isGenerating} className={`px-6 sm:px-12
+            py-4 rounded-full text-lg sm:text-xl font-bold shadow-lg transition-transform hover:scale-105 flex items-center gap-3
             ${theme.accent} ${(selectedHeroes.length > 0 && selectedTheme && !isGenerating) ? 'opacity-100'
                                 : 'opacity-50 cursor-not-allowed'}`}>
                             {isGenerating ? (
@@ -3026,7 +3083,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                 </>
                             ) : (
                                 <>
-                                    <Sparkles className="w-6 h-6" /> Forge Story
+                                    <Sparkles className="w-6 h-6" /> {testing ? `Forge ${testLength}-page Test` : 'Forge Story'}
                                 </>
                             )}
                         </button>
@@ -3089,7 +3146,9 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                             </div>
                                             {story.pages && story.pages.length > 0 && (
                                                 <span className="relative z-10 text-[11px] font-bold px-2.5 py-1 rounded-full bg-black/60 text-white backdrop-blur-sm">
-                                                    {story.pages.length} Pages
+                                                    {story.test_mode && 'Test · '}
+                                                    {story.book_format === 'comic' ? 'Comic Book · ' : story.book_format === 'storybook' ? 'Storybook · ' : ''}
+                                                    {story.pages.length} pages
                                                 </span>
                                             )}
                                         </div>
@@ -3127,7 +3186,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                             </h2>
                                             {readerProfiles[readingStory.reader_profile] && (
                                                 <p className={`text-xs font-semibold ${theme.accentText}`}>
-                                                    Ages {readerProfiles[readingStory.reader_profile][0]}
+                                                    {readingStory.test_mode && 'Test · '}Ages {readerProfiles[readingStory.reader_profile].label}
                                                     {readingStory.art_style !== 'auto' && artStyles[readingStory.art_style] && ' · ' + artStyles[readingStory.art_style]}
                                                 </p>
                                             )}
@@ -3139,14 +3198,17 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                             type="button"
                                             onClick={() => setReadingStory(null)}
                                             className="p-2 rounded-full hover:bg-black/10 transition-colors"
-                                            aria-label="Close storybook"
+                                            aria-label="Close book"
                                         >
                                             <X className="w-5 h-5" />
                                         </button>
                                     </div>
 
                                     {/* Reader Body */}
-                                    <div className="flex-1 overflow-y-auto p-6">
+                                    <div key={readerPageIdx} className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-6">
+                                        {readingStory.missing_images > 0 && <p role="status" className="text-sm mb-2">
+                                            Some illustrations could not be generated. Showing the available artwork and text.
+                                        </p>}
                                         {pages.length === 0 ? (
                                             <div className="text-center py-12 space-y-3">
                                                 <BookOpen className={`w-12 h-12 mx-auto ${theme.textMuted}`} />
@@ -3155,6 +3217,26 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                                     {readingStory.content || 'This story was created before AI Story Forging was wired. Forge a new adventure to generate full illustrated pages!'}
                                                 </p>
                                             </div>
+                                        ) : currentPage?.panels ? (
+                                            <section aria-label={`Comic page ${readerPageIdx + 1}`}>
+                                                <h3 className={`mb-3 text-sm font-bold ${theme.accentText}`}>{currentPage.heading}</h3>
+                                                <ol className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                    {currentPage.panels.map((panel, idx) => (
+                                                        <li key={idx} className={`border-[3px] border-slate-900 bg-white text-slate-900 flex flex-col
+                                                            ${idx === 0 && currentPage.panels.length % 2 ? 'sm:col-span-2' : ''}`}>
+                                                            {panel.image_url ? (
+                                                                <img className="w-full object-contain max-h-[44vh] bg-slate-950"
+                                                                    src={panel.image_url} alt={`Panel ${idx + 1} · ${panel.scene_prompt || currentPage.heading}`} />
+                                                            ) : (
+                                                                <p className="p-3 text-sm italic bg-slate-100">{panel.scene_prompt}</p>
+                                                            )}
+                                                            {panel.text && <p className={`p-3 whitespace-pre-line font-semibold leading-snug ${readingStory.reader_profile === 'toon' ? 'text-xl' : 'text-base'}`}>
+                                                                {panel.text}
+                                                            </p>}
+                                                        </li>
+                                                    ))}
+                                                </ol>
+                                            </section>
                                         ) : (
                                             <div className="space-y-5">
                                                 {currentPage?.image_url && (
@@ -3187,35 +3269,32 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
 
                                     {/* Reader Footer Navigation */}
                                     {pages.length > 0 && (
-                                        <div className={`px-6 py-4 border-t flex items-center justify-between gap-4 ${isNightMode ? 'border-slate-800 bg-slate-950/60' : 'border-amber-200 bg-white/80'}`}>
+                                        <div className={`px-3 sm:px-6 py-4 border-t flex items-center justify-between gap-2 ${isNightMode ? 'border-slate-800 bg-slate-950/60' : 'border-amber-200 bg-white/80'}`}>
                                             <button
                                                 type="button"
-                                                disabled={readerPageIdx === 0}
+                                                aria-label="Previous page" disabled={readerPageIdx === 0}
                                                 onClick={() => setReaderPageIdx(p => Math.max(0, p - 1))}
                                                 className={`px-4 py-2 rounded-full font-bold text-sm flex items-center gap-1.5 border-2 transition-all disabled:opacity-35 ${isNightMode ? 'border-slate-700 hover:bg-slate-800' : 'border-amber-300 hover:bg-amber-100'}`}
                                             >
-                                                <ChevronLeft className="w-4 h-4" /> Previous
+                                                <ChevronLeft className="w-4 h-4" /> <span className="hidden sm:inline">Previous</span>
                                             </button>
 
-                                            <div className="flex items-center gap-2">
-                                                {pages.map((_, idx) => (
-                                                    <button
-                                                        key={idx}
-                                                        type="button"
-                                                        onClick={() => setReaderPageIdx(idx)}
-                                                        className={`h-2.5 rounded-full transition-all ${idx === readerPageIdx ? (isNightMode ? 'w-7 bg-cyan-400' : 'w-7 bg-rose-500') : (isNightMode ? 'w-2.5 bg-slate-700 hover:bg-slate-500' : 'w-2.5 bg-amber-300 hover:bg-amber-400')}`}
-                                                        aria-label={`Go to page ${idx + 1}`}
-                                                    />
+                                            <select aria-label="Go to page" className={`min-w-0 max-w-[42%] rounded-lg border p-2 text-sm font-semibold ${theme.card}`}
+                                                value={readerPageIdx} onChange={e => setReaderPageIdx(Number(e.target.value))}>
+                                                {pages.map((page, idx) => (
+                                                    <option key={idx} value={idx}>
+                                                        {idx + 1} / {pages.length}{page.heading && page.heading !== pages[idx - 1]?.heading ? ` · ${page.heading}` : ''}
+                                                    </option>
                                                 ))}
-                                            </div>
+                                            </select>
 
                                             <button
                                                 type="button"
-                                                disabled={readerPageIdx >= pages.length - 1}
+                                                aria-label="Next page" disabled={readerPageIdx >= pages.length - 1}
                                                 onClick={() => setReaderPageIdx(p => Math.min(pages.length - 1, p + 1))}
                                                 className={`px-4 py-2 rounded-full font-bold text-sm flex items-center gap-1.5 transition-all disabled:opacity-35 ${theme.accent}`}
                                             >
-                                                Next <ChevronRight className="w-4 h-4" />
+                                                <span className="hidden sm:inline">Next</span> <ChevronRight className="w-4 h-4" />
                                             </button>
                                         </div>
                                     )}
@@ -3242,7 +3321,13 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
         }
 
         const root = createRoot(document.getElementById('root'));
-        root.render(<App />);
+        fetch('./book_editions.json', { cache: 'no-cache' })
+            .then(response => {
+                if (!response.ok) throw new Error('Could not load edition sizes');
+                return response.json();
+            })
+            .then(readerProfiles => root.render(<App readerProfiles={readerProfiles} />))
+            .catch(() => root.render(<p className="m-8">KinTales could not load the book formats. Please refresh to try again.</p>));
     </script>
 </body>
 

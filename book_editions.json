@@ -1,0 +1,47 @@
+{
+  "board": {
+    "format": "storybook", "label": "0–3 · Board Book",
+    "hint": "Simple shapes, a repeating phrase and a comforting reveal.",
+    "pages": [16, 24, 32], "recommended": 24, "reserve": 2
+  },
+  "picture": {
+    "format": "storybook", "label": "3–5 · Picture Book",
+    "hint": "Musical read-aloud lines and surprises at the turn of a page.",
+    "pages": [24, 32, 40], "recommended": 32, "reserve": 4
+  },
+  "early": {
+    "format": "storybook", "label": "5–8 · Early Reader",
+    "hint": "Short sentences and recurring sounds for growing readers.",
+    "pages": [32, 48, 64, 72], "recommended": 48, "reserve": 4
+  },
+  "middle": {
+    "format": "storybook", "label": "9–12 · Middle Grade",
+    "hint": "An illustrated chapter adventure with difficult choices and consequences.",
+    "pages": [160, 224, 320], "recommended": 224, "reserve": 8
+  },
+  "ya": {
+    "format": "storybook", "label": "13+ · Young Adult",
+    "hint": "A chapter novel with an authentic teen voice and layered emotions.",
+    "pages": [224, 320, 400], "recommended": 320, "reserve": 8
+  },
+  "toon": {
+    "format": "comic", "label": "4–6 · First Comic",
+    "hint": "Read together with simple actions, sound effects and visual jokes.",
+    "pages": [12, 16, 20], "recommended": 16, "reserve": 4, "panels": [1, 2]
+  },
+  "juvenile": {
+    "format": "comic", "label": "7–9 · Junior Comic",
+    "hint": "A complete mystery or adventure with quick exchanges and visual clues.",
+    "pages": [20, 24, 28], "recommended": 24, "reserve": 4, "panels": [2, 4, 3, 3]
+  },
+  "graphic": {
+    "format": "comic", "label": "10–12 · Adventure Comic",
+    "hint": "A fast-moving adventure with a turning point and a satisfying payoff.",
+    "pages": [24, 28, 32], "recommended": 28, "reserve": 4, "panels": [3, 5, 4, 4]
+  },
+  "ya_comic": {
+    "format": "comic", "label": "13+ · Teen Comic",
+    "hint": "One self-contained issue with cinematic action and quiet moments.",
+    "pages": [24, 32, 36], "recommended": 32, "reserve": 4, "panels": [3, 6, 4, 3]
+  }
+}

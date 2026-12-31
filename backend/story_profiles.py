@@ -1,21 +1,30 @@
-"""Adapt the publishing guide's print categories to short, illustrated KinTales."""
-import re
-from functools import lru_cache
+"""Shared KinTales edition sizes and age-aware writing and illustration briefs."""
+import json
 from pathlib import Path
 
-GUIDE = Path(__file__).resolve().parents[1] / "knowledge/Content_Writer/publishing_framework.md"
+EDITIONS = json.loads((Path(__file__).resolve().parents[1] / "book_editions.json").read_text(encoding="utf-8"))
+TEST_LENGTHS = (4, 6, 8)
 
-# Section title, short-form writing direction, default visual treatment.
+# The publishing review supersedes the original guide's graphic-novel pacing and word quotas.
 PROFILES = {
-    "board": ("Board Books", "Use 1–5 words per page. Repeat a concrete, rhythmic phrase with one tiny change. End with a comforting reveal.", "High-contrast cut-paper shapes, one large subject, uncluttered background"),
-    "picture": ("Picture Books", "Use 2–4 short, musical read-aloud sentences per page. Invite prediction with a repeated line and a playful surprise.", "Expressive watercolor and gouache picture-book art"),
-    "early": ("Early Readers", "Use 3–5 short sentences per page. Prefer decodable words, repeated sound patterns and one clear action at a time.", "Clean line work with flat colors and clear action cues"),
-    "middle": ("Middle Grade", "Write 50–80 words per page. Give the hero agency, a difficult choice, lively dialogue and earned consequences.", "Painterly digital adventure illustration with atmospheric depth"),
-    "ya": ("Young Adult", "Write 70–110 words per page. Use an authentic teen voice, subtext, interior conflict and an earned resolution without preaching.", "Cinematic conceptual illustration with symbolic details"),
-    "toon": ("Early Comic/TOON Books", "Use 1–15 words per panel. Use sound words, simple dialogue, clear sequencing and a visual punchline.", "Bold cartoon outlines, clean shapes and large expressive gestures"),
-    "juvenile": ("Juvenile Graphic Novels", "Use 20–30 words per panel in short speech turns or captions. Carry action across panels with escalating comic complications.", "Crisp cartoon inks and vibrant cel shading"),
-    "graphic": ("Middle Grade Graphic Novels", "Use 25–50 words per panel. Balance dialogue with reflective captions, visual pauses and emotional shifts.", "Textured brushwork and soft ink washes"),
-    "ya_comic": ("Young Adult (YA) Comics", "Vary sparse dialogue and introspective captions up to 70 words per panel. Use cinematic cuts, subtext and visual symbolism.", "Expressive graphic ink and cinematic shadows"),
+    "board": ("Use 1–5 concrete words per spread. Repeat a rhythmic phrase with one tiny change. Name a visible object. End on a comforting reveal.",
+              "High-contrast cut-paper shapes, one large subject and one warm accent on a quiet background"),
+    "picture": ("Use 1–3 musical read-aloud sentences per page. Repeat a line with variation. Let a visual clue precede a reveal. Alternate anticipation with quiet turns.",
+                "Expressive watercolor and gouache, clear areas of light, warm color at the reveal"),
+    "early": ("Use 3–5 short sentences per page with familiar sounds, a repeated phrase and one clear action. Build confidence through short episodes.",
+              "Clean lines, clear silhouettes and flat color, with minimal distractions around the action"),
+    "middle": ("Aim for about 150 words per story page. Give the hero agency, difficult choices, lively dialogue and earned consequences. Vary chapter endings.",
+               "Atmospheric adventure illustration, strong tonal contrast and a recurring color for clues"),
+    "ya": ("Aim for about 220 words per story page. Use a credible teen voice, subtext and an earned resolution. Let the teen's choice matter. Avoid preaching.",
+           "Cinematic ink illustration, expressive light and a recurring symbolic motif"),
+    "toon": ("Show cause then effect from a stable viewpoint. Use silence, one sound or one short balloon per panel. Let a reaction deliver a visual joke.",
+             "Bold outlines, simple flat colors, clear silhouettes and large expressive gestures"),
+    "juvenile": ("Use a visual clue and a reversal. Keep each panel to one action and at most two short speech turns. Let the reader notice something first.",
+                 "Crisp cartoon inks, contrasting outlines and distinct character silhouettes, bright accents for clues"),
+    "graphic": ("Establish geography before action. Plant fair clues. Show a choice, its consequences and a reaction. Vary short dialogue with silent moments.",
+                "Dynamic inks with clear landmarks, bright action accents and consistent direction of movement"),
+    "ya_comic": ("Center this issue on a decision with a cost. Give speakers distinct voices. Use silent beats, subtext and close-ups to show consequences.",
+                 "Expressive graphic ink, cinematic light and a symbolic color motif, uncluttered faces"),
 }
 
 STYLES = {
@@ -26,28 +35,15 @@ STYLES = {
 }
 
 
-@lru_cache(maxsize=1)
-def sections():
-    parts = re.split(r"^### (.+?) \(Ages (.+?)\)\s*$", GUIDE.read_text(encoding="utf-8"), flags=re.M)
-    return {parts[i]: (parts[i + 1], parts[i + 2]) for i in range(1, len(parts), 3)}
-
-
 def story_directions(profile, style):
-    title, writing, medium = PROFILES[profile]
-    ages, section = sections()[title]
-
-    def field(label):
-        return section.split("- **" + label + ":**", 1)[1].splitlines()[0].strip()
-
-    comic = profile in {"toon", "juvenile", "graphic", "ya_comic"}
-    form = ("Each page is ONE comic panel. Write dialogue or captions in text, with line breaks between speakers. "
-            "Let the picture tell the action. No panel grids or lettering in the art."
-            if comic else "Write illustrated prose. Let the image add something the words leave unsaid.")
-    pacing = field('Narrative Pacing & The "Page Turn"')
-    instructions = (
-        f"{title}, reader ages {ages}. Reader age is independent of character ages. "
-        f"{field('Developmental Profile')} {pacing} "
-        f"Adapt to the requested short length. {form} {writing} Keep content family-friendly."
+    edition = EDITIONS[profile]
+    writing, medium = PROFILES[profile]
+    form = (
+        "Create one self-contained comic issue. Keep a clear left-to-right reading order. "
+        "Write speaker names with dialogue or use a brief caption. Silent panels may have empty text. "
+        "Let art advance the action without duplicating the words."
+        if edition["format"] == "comic" else
+        "Write continuous prose. Let the art add something the words leave unsaid."
     )
-    art = f"{STYLES.get(style, medium)}. {field('Color Palettes')}"
-    return instructions, art
+    return (f"Reader ages {edition['label']}. Reader age is independent of character ages. "
+            f"{form} {writing} Keep content family-friendly.", STYLES.get(style, medium))

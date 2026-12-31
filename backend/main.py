@@ -4,7 +4,8 @@ import itertools
 import threading
 from fastapi import FastAPI, BackgroundTasks, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, StrictBool, StrictInt, model_validator
 from supabase import create_client, Client
 from dotenv import load_dotenv
 import httpx
@@ -16,9 +17,11 @@ import google.generativeai as genai
 import json
 
 if __package__:
-    from .story_profiles import story_directions
+    from .story_profiles import EDITIONS, TEST_LENGTHS, story_directions
+    from .book_forge import draft, paginate
 else:
-    from story_profiles import story_directions
+    from story_profiles import EDITIONS, TEST_LENGTHS, story_directions
+    from book_forge import draft, paginate
 
 # Load environment variables
 load_dotenv()
@@ -456,11 +459,29 @@ class ForgeStoryRequest(BaseModel):
     theme_name: str
     track_name: Optional[str] = None
     story_idea: Optional[str] = None
-    num_pages: Optional[int] = 4
+    book_format: Optional[Literal["storybook", "comic"]] = None
+    num_pages: Optional[StrictInt] = None
+    test_mode: StrictBool = False
     reader_profile: Literal["board", "picture", "early", "middle", "ya", "toon", "juvenile", "graphic", "ya_comic"] = "picture"
     art_style: Literal["auto", "3d", "watercolor", "ink", "paper"] = "auto"
     llm_model: Optional[str] = None
     image_model: Optional[str] = "flux2-klein-4b"
+
+    @model_validator(mode="after")
+    def resolve_edition(self):
+        if "reader_profile" not in self.model_fields_set and self.book_format == "comic":
+            self.reader_profile = "juvenile"
+        edition = EDITIONS[self.reader_profile]
+        if self.book_format is None:
+            self.book_format = edition["format"]
+        if self.book_format != edition["format"]:
+            raise ValueError("Reader profile does not match book format")
+        if self.num_pages is None and not self.test_mode:
+            self.num_pages = edition["recommended"]
+        allowed = TEST_LENGTHS if self.test_mode else edition["pages"]
+        if self.num_pages not in allowed:
+            raise ValueError(f"Choose an allowed length for this edition: {list(allowed)}")
+        return self
 
 
 async def _render_story_page_image(
@@ -538,165 +559,162 @@ def _get_story_llm_candidates(requested_model: Optional[str]) -> List[tuple]:
 
 
 @app.post("/api/forge-story")
-async def forge_story(req: ForgeStoryRequest):
-    """End-to-end illustrated storybook generator: DGX Spark vLLM writes pages (with Mac oMLX fallback), dual DGX Sparks illustrate them."""
+async def forge_story(req: ForgeStoryRequest, request: Request = None):
+    """Stream progress for Forge Story while preserving JSON for existing callers."""
     if not req.main_heroes:
         raise HTTPException(status_code=400, detail="At least one main hero is required.")
 
-    num_pages = max(2, min(8, int(req.num_pages or 4)))
-    requested_llm = (req.llm_model or SPARK_STORY_PRIMARY_MODEL).replace("mlx-community/", "")
-    participants = req.participants or []
-    all_chars = list(req.main_heroes) + list(participants)
+    if request and "application/x-ndjson" in request.headers.get("accept", ""):
+        return StreamingResponse(_stream_book(req), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    async for event in _forge_events(req):
+        if "pages" in event:
+            return event
 
-    def _fmt_char(c: StoryCharacterInput, kind: str) -> str:
-        bits = [f"{c.name} ({kind})"]
-        if c.role:
-            bits.append(f"role: {c.role}")
-        if c.age:
-            bits.append(f"age: {c.age}")
-        if c.quirk:
-            bits.append(f"personality/quirk: {c.quirk}")
-        if c.visual_description:
-            bits.append(f"appearance: {c.visual_description}")
-        return " | ".join(bits)
 
-    cast_lines = [_fmt_char(c, "MAIN HERO") for c in req.main_heroes] + [_fmt_char(c, "SUPPORTING CREW") for c in participants]
-    cast_block = "\n".join(f"- {line}" for line in cast_lines)
+async def _stream_book(req):
+    # A single local model call can outlast the browser's idle timeout.
+    events = _forge_events(req)
+    pending = None
+    try:
+        while True:
+            pending = asyncio.create_task(anext(events))
+            while not (await asyncio.wait({pending}, timeout=15))[0]:
+                yield b"\n"
+            yield (json.dumps(pending.result(), ensure_ascii=False) + "\n").encode()
+    except StopAsyncIteration:
+        return
+    except HTTPException as exc:
+        yield (json.dumps({"error": exc.detail}) + "\n").encode()
+    except Exception as exc:
+        print(f"Book generation failed: {exc}")
+        yield b'{"error":"The edition could not be completed. Please try again."}\n'
+    finally:
+        if pending and not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        await events.aclose()
 
+
+async def _forge_events(req):
+    all_chars = [*req.main_heroes, *(req.participants or [])]
+
+    def describe(c, role):
+        fields = [f"{c.name} ({role})"]
+        for label, value in (("role", c.role), ("age", c.age), ("quirk", c.quirk), ("appearance", c.visual_description)):
+            if value:
+                fields.append(f"{label}: {value}")
+        return " | ".join(fields)
+
+    cast = "\n".join(describe(c, "MAIN HERO" if i < len(req.main_heroes) else "SUPPORTING CREW")
+                     for i, c in enumerate(all_chars))
     writing, art = story_directions(req.reader_profile, req.art_style)
-    system_prompt = (
-        "You are a children's author and comics storyteller for KinTales. "
-        f"Reader and storytelling rules: {writing} "
-        "Write warm, joyful, imaginative, age-appropriate illustrated stories starring the user's real family members and pets. "
-        "Always respect each character's exact species (keep animals as animals and humans as humans). "
-        "Return ONLY valid JSON with no markdown fences and no extra commentary."
+    system = (
+        "You are the KinTales author. Write warm, imaginative stories about the user's family and pets. "
+        "Respect each character's exact species and natural posture. "
+        f"{writing} Return only valid JSON without markdown or commentary."
     )
-    user_prompt = (
-        f"Create a {num_pages}-page illustrated short story in the '{req.theme_name}' realm.\n"
-        + (f"Series / Adventure Track: {req.track_name}\n" if req.track_name else "")
-        + (f"Special Story Idea / Twist: {req.story_idea}\n" if req.story_idea else "")
-        + f"\nCAST:\n{cast_block}\n\n"
-        f"Requirements:\n"
-        f"1) Every Main Hero must star actively in the story; weave in any Supporting Crew characters naturally.\n"
-        f"2) Write exactly {num_pages} pages with a clear beginning, exciting middle, and heartwarming ending.\n"
-        f"3) Follow the reader rules for each page's 'text'. Use a brief age-appropriate heading.\n"
-        f"4) Start each 'scene_prompt' with the style ({art}) and a camera shot type (e.g., wide cinematic shot, warm close-up). "
-        "Explicitly name every featured character with their exact species and markings on EVERY page. "
-        "Keep animal/pet characters in natural quadruped animal poses (never human postures like sitting cross-legged or holding hands). No text in the image.\n"
-        f"5) 'featured_characters' must list 1-2 character names from the CAST who appear prominently on that page.\n\n"
-        f"Return ONLY valid JSON matching this exact schema:\n"
-        f'{{"title": "...", "subtitle": "...", "pages": [{{"page_number": 1, "heading": "...", "text": "...", "scene_prompt": "...", "featured_characters": ["..."]}}]}}'
+    brief = (
+        f"Realm: {req.theme_name}\nAdventure track: {req.track_name or 'Standalone'}\n"
+        f"Story idea: {req.story_idea or 'Invent an original adventure'}\nCast:\n{cast}\n"
+        "Every main hero must contribute to the outcome. Include supporting characters naturally.\n"
     )
+    candidates = _get_story_llm_candidates(req.llm_model)
+    used_model = used_node = None
 
-    story_timeout = httpx.Timeout(15.0, read=max(180.0, 60.0 * num_pages))
-    story_json = None
-    used_llm = requested_llm
-    used_node = None
-    llm_errors: List[str] = []
-
-    for base_url, model_id, node_label in _get_story_llm_candidates(requested_llm):
-        try:
-            async with httpx.AsyncClient(timeout=story_timeout) as client:
-                llm_res = await client.post(
-                    f"{base_url}/chat/completions",
-                    json={
+    async def complete(prompt, budget, validate, schema):
+        nonlocal used_model, used_node
+        errors = []
+        for candidate in list(candidates):
+            base_url, model_id, node_label = candidate
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(15, read=360)) as client:
+                    payload = {
                         "model": model_id,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                        "temperature": 0.75,
-                        "max_tokens": max(2800, 450 * num_pages),
-                    },
-                )
-                if llm_res.status_code != 200:
-                    llm_errors.append(f"{node_label} ({model_id}): HTTP {llm_res.status_code} {llm_res.text[:160]}")
-                    continue
-                raw_content = llm_res.json().get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-                raw_content = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.DOTALL).strip()
-                raw_content = re.sub(r"<\|channel>thought.*?<channel\|>", "", raw_content, flags=re.DOTALL).strip()
-                cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.IGNORECASE | re.DOTALL).strip()
-                m = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
-                parsed = json.loads(m.group(0) if m else cleaned)
-                if len(parsed.get("pages") or []) != num_pages:
-                    llm_errors.append(f"{node_label} ({model_id}): expected {num_pages} pages, got {len(parsed.get('pages') or [])}")
-                    continue
-                story_json = parsed
-                used_llm = model_id
-                used_node = node_label
-                break
-        except Exception as err:
-            llm_errors.append(f"{node_label} ({model_id}): {err}")
+                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                        "temperature": 0.7, "max_tokens": budget,
+                    }
+                    if node_label.startswith("dgx-spark"):
+                        payload["response_format"] = {
+                            "type": "json_schema",
+                            "json_schema": {"name": "kinbook", "schema": schema},
+                        }
+                    result = await client.post(f"{base_url}/chat/completions", json=payload)
+                    if result.status_code in (400, 422) and "response_format" in payload:
+                        # Some development models only support plain JSON prompting.
+                        del payload["response_format"]
+                        result = await client.post(f"{base_url}/chat/completions", json=payload)
+                if result.status_code != 200:
+                    result.raise_for_status()
+                raw = result.json()["choices"][0]["message"]["content"]
+                raw = re.sub(r"<think>.*?</think>|<\|channel>thought.*?<channel\|>", "", raw, flags=re.S)
+                parsed = json.loads(raw[raw.index("{"):raw.rindex("}") + 1])
+                validate(parsed)
+                used_model, used_node = model_id, node_label
+                # Continue on a working model after failover, including subsequent chapters.
+                candidates.remove(candidate)
+                candidates.insert(0, candidate)
+                return parsed
+            except (httpx.HTTPError, ValueError, IndexError, KeyError, TypeError, AttributeError) as err:
+                errors.append(f"{node_label}: {err}")
+        raise HTTPException(503, "No story engine returned a complete batch. " + " | ".join(errors))
 
-    if not story_json:
-        raise HTTPException(
-            status_code=503,
-            detail="All story LLM engines failed or are offline: " + " | ".join(llm_errors[:3])
-        )
+    async for event in draft(req, brief, art, complete):
+        if "progress" in event:
+            yield event
+        else:
+            book = event
 
-    pages_raw = story_json.get("pages") or []
-
-    # Helper to pick best reference image for a character (prefer 3/4 or Front turnaround, else primary avatar)
-    char_ref_map: Dict[str, str] = {}
+    refs = {}
     for c in all_chars:
-        best_ref = None
-        if c.turnarounds:
-            for pref_key in ("three_quarter", "front"):
-                found = next((t.get("url") for t in c.turnarounds if t.get("key") == pref_key and t.get("url")), None)
-                if found:
-                    best_ref = found
-                    break
-        if not best_ref and c.avatar:
-            best_ref = c.avatar
-        if best_ref:
-            char_ref_map[c.name.strip().lower()] = best_ref
+        angles = {item.get("key"): item.get("url") for item in c.turnarounds or []}
+        ref = angles.get("three_quarter") or angles.get("front") or c.avatar
+        if ref:
+            refs[c.name.strip().lower()] = ref
+    defaults = [refs[c.name.strip().lower()] for c in req.main_heroes if c.name.strip().lower() in refs][:2]
+    uid = uuid.uuid4().hex[:12]
+    suffix = (f" {art}. Preserve species and markings. Single scene, natural animal poses. "
+              "No grids, lettering, speech bubbles or captions in the image.")
 
-    default_refs = [char_ref_map[c.name.strip().lower()] for c in req.main_heroes if c.name.strip().lower() in char_ref_map][:2]
+    # Render each panel independently, each picture spread once and each novel chapter opener once.
+    pages = book["pages"]
+    if req.book_format == "comic":
+        frames = [panel for page in pages for panel in page["panels"]]
+    elif book["chapters"]:
+        frames = [pages[i] for i in book["chapters"]]
+    elif not req.test_mode and req.reader_profile in ("picture", "board"):
+        frames = pages[::2]
+    else:
+        frames = pages
 
-    # 2. Render all page illustrations in parallel batches of 2 (active-active across both DGX Sparks!)
-    story_uid = str(uuid.uuid4())[:8]
-    final_pages: List[Dict[str, Any]] = []
-    art_suffix = (
-        f" {art}. Preserve exact species and markings from the reference images. "
-        "Single scene, no words, lettering, speech bubbles or captions in the image."
-    )
+    async def render(frame, number):
+        names = [n.strip().lower() for n in frame["featured_characters"]]
+        selected = [refs[name] for name in names if name in refs][:2]
+        return await _render_story_page_image(frame["scene_prompt"] + suffix, selected or defaults,
+                                              req.image_model or "flux2-klein-4b", uid, number)
 
-    for idx in range(0, len(pages_raw), 2):
-        batch = pages_raw[idx : idx + 2]
-        tasks = []
-        for offset, p in enumerate(batch):
-            pnum = p.get("page_number") or (idx + offset + 1)
-            featured = p.get("featured_characters") or []
-            refs = [char_ref_map[n.strip().lower()] for n in featured if n.strip().lower() in char_ref_map][:2]
-            if not refs:
-                refs = default_refs
-            scene_p = (p.get("scene_prompt") or p.get("text") or "").strip() + art_suffix
-            tasks.append(_render_story_page_image(scene_p, refs, req.image_model or "flux2-klein-4b", story_uid, pnum))
+    missing = 0
+    for start in range(0, len(frames), 2):
+        batch = frames[start:start + 2]
+        yield {"progress": f"Illustrating {start + 1} of {len(frames)}…"}
+        results = await asyncio.gather(*(render(frame, i) for i, frame in enumerate(batch, start + 1)))
+        for frame, image in zip(batch, results):
+            frame.update({key: image.get(key) for key in ("image_url", "node", "duration_ms")})
+            if not image.get("image_url"):
+                missing += 1
+    if not req.test_mode and req.reader_profile in ("picture", "board"):
+        for left, right in zip(pages[::2], pages[1::2]):
+            right["image_url"] = left["image_url"]
 
-        img_results = await asyncio.gather(*tasks)
-        for offset, (p, img_res) in enumerate(zip(batch, img_results)):
-            pnum = p.get("page_number") or (idx + offset + 1)
-            final_pages.append({
-                "page_number": pnum,
-                "heading": p.get("heading") or f"Page {pnum}",
-                "text": p.get("text") or "",
-                "scene_prompt": p.get("scene_prompt") or "",
-                "featured_characters": p.get("featured_characters") or [],
-                "image_url": img_res.get("image_url"),
-                "node": img_res.get("node"),
-                "duration_ms": img_res.get("duration_ms"),
-            })
-
-    return {
-        "status": "completed",
-        "title": story_json.get("title") or f"{req.main_heroes[0].name}'s {req.theme_name} Adventure",
-        "subtitle": story_json.get("subtitle") or f"A KinTales {req.theme_name} Storybook",
-        "reader_profile": req.reader_profile,
-        "art_style": req.art_style,
-        "llm_model": used_llm,
-        "llm_node": used_node,
+    yield {
+        "status": "completed" if not missing else "missing_art",
+        "missing_images": missing,
+        "title": book["title"], "subtitle": book["subtitle"],
+        "book_format": req.book_format, "num_pages": req.num_pages, "test_mode": req.test_mode,
+        "reader_profile": req.reader_profile, "art_style": req.art_style,
+        "llm_model": used_model, "llm_node": used_node,
         "image_model": req.image_model or "flux2-klein-4b",
-        "pages": final_pages,
+        "pages": paginate(req, book),
     }
 
 
