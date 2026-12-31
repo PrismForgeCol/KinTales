@@ -516,7 +516,7 @@ async def _render_story_page_image(
                     data = res.json()
                     img_b64 = data.get("image_base64")
                     if img_b64:
-                        final_url = img_b64
+                        final_url = img_b64 if img_b64.startswith("data:") else "data:image/png;base64," + img_b64
                         if supabase:
                             try:
                                 b64_str = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
@@ -612,7 +612,7 @@ async def _forge_events(req):
     system = (
         "You are the KinTales author. Write warm, imaginative stories about the user's family and pets. "
         "Respect each character's exact species and natural posture. "
-        f"{writing} Return only valid JSON without markdown or commentary."
+        f"{writing} Return compact single-line JSON without markdown or commentary."
     )
     brief = (
         f"Realm: {req.theme_name}\nAdventure track: {req.track_name or 'Standalone'}\n"
@@ -632,7 +632,7 @@ async def _forge_events(req):
                     payload = {
                         "model": model_id,
                         "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-                        "temperature": 0.7, "max_tokens": budget,
+                        "temperature": 0.7, "max_tokens": budget, "stop": [" \n" * 8, "\n" * 10],
                     }
                     if node_label.startswith("dgx-spark"):
                         payload["response_format"] = {

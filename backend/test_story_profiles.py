@@ -8,6 +8,7 @@ import httpx
 from pydantic import ValidationError
 
 import main
+from book_forge import validate_pages
 from story_profiles import EDITIONS, PROFILES, STYLES, TEST_LENGTHS, story_directions
 
 ARGS = dict(main_heroes=[{"name": "Pip", "age": "8"}], theme_name="Forest")
@@ -45,6 +46,15 @@ class StoryProfilesTest(unittest.IsolatedAsyncioTestCase):
         comic = main.ForgeStoryRequest(**ARGS, book_format="comic")
         self.assertEqual((comic.reader_profile, comic.num_pages), ("juvenile", 24))
         self.assertEqual(main.ForgeStoryRequest(**ARGS, reader_profile="graphic").book_format, "comic")
+
+    def test_panel_order_and_missing_panel(self):
+        frames = [{"text": str(i), "scene_prompt": "Pip moves"} for i in range(6)]
+        result = {"panels": frames}
+        validate_pages(result, 4, [1, 2, 1, 2])
+        self.assertEqual([[f["text"] for f in page["panels"]] for page in result["pages"]],
+                         [["0"], ["1", "2"], ["3"], ["4", "5"]])
+        with self.assertRaises(ValueError):
+            validate_pages({"panels": frames[:-1]}, 4, [1, 2, 1, 2])
 
     def test_reject_wrong_format_length_or_test_flag(self):
         for extra in [

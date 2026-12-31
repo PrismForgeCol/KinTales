@@ -39,10 +39,9 @@ def output_schema(*, beats=0, length=0, panels=()):
     frame = dict(text=string, scene_prompt=string,
                  featured_characters={"type": "array", "items": string, "maxItems": 2})
     if panels:
-        # Named page slots allow each page to have a different panel count.
-        slots = {f"page_{i}": obj(heading=string, panels=array(obj(**frame), count))
-                 for i, count in enumerate(panels, 1)}
-        return obj(title=string, subtitle=string, pages=obj(**slots))
+        # Request a single strip and split it into pages here. Nested arrays of
+        # different lengths can make the writer stall on a one-panel page.
+        return obj(title=string, subtitle=string, panels=array(obj(**frame), sum(panels)))
     return obj(title=string, subtitle=string, pages=array(obj(heading=string, **frame), length))
 
 
@@ -56,8 +55,16 @@ def validate_outline(book, count):
 
 def validate_pages(book, count, panels):
     pages = book.get("pages")
-    if isinstance(pages, dict) and panels and len(pages) == count:
-        pages = book["pages"] = [pages[f"page_{i}"] for i in range(1, count + 1)]
+    if panels:
+        strip = book.get("panels")
+        if not isinstance(strip, list) or len(strip) != sum(panels):
+            raise ValueError(f"Expected exactly {sum(panels)} panels")
+        pages = []
+        pos = 0
+        for size in panels:
+            pages.append({"panels": strip[pos:pos + size]})
+            pos += size
+        book["pages"] = pages
     if not isinstance(pages, list) or len(pages) != count:
         raise ValueError(f"Expected exactly {count} pages")
     for i, page in enumerate(pages):
@@ -103,7 +110,7 @@ async def draft(req, brief, art, complete):
         title, subtitle, beats = outline["title"], outline.get("subtitle"), outline["beats"]
 
     frame = '{"text":"...", "scene_prompt":"...", "featured_characters":["..."]}'
-    schema = '{"heading":"...", "panels":[' + frame + ']}' if panels else '{"heading":"...", ' + frame[1:]
+    schema = '{"heading":"...", ' + frame[1:]
     pages, chapters = [], []
     for seq, size in enumerate(sizes):
         start = len(pages)
@@ -127,8 +134,6 @@ async def draft(req, brief, art, complete):
                 context = "Write a short test edition with a beginning, middle and ending. "
                 if pages:
                     context += f"Title: {title}. Continue directly from {json.dumps(pages[-2:], ensure_ascii=False)}. "
-            if counts:
-                context += f"Panel counts per page in order: {counts}. Give each panel a distinct visual action. "
             if spreads:
                 context += "Each consecutive pair shares one illustration. Describe both sides in the first scene prompt of each pair. "
             if novel:
@@ -138,15 +143,17 @@ async def draft(req, brief, art, complete):
             else:
                 context += "Leave the next event for the next batch. Do not end the story yet. "
             if counts:
-                slots = ", ".join(f'"page_{i}": {schema}' for i in range(1, length + 1))
-                page_format = "{" + slots + "}"
+                task = (f"Write exactly {sum(counts)} panels in reading order as one flat array. "
+                        f"The layout will group them into pages of {counts} panels. Give each panel one distinct action. ")
+                output = '{"title":"...", "subtitle":"...", "panels":[' + frame + ']}'
             else:
-                page_format = "[" + schema + "]"
+                task = f"Write exactly {length} page objects, story pages {first+1}–{first+length} of {total}. "
+                output = '{"title":"...", "subtitle":"...", "pages":[' + schema + ']}'
             prompt = (
-                brief + context + f"Write exactly {length} page objects, story pages {first+1}–{first+length} of {total}. "
+                brief + context + task +
                 f"Art direction: {art}. For each scene_prompt give a short camera view, action and appearance, "
                 "including names, species and markings. List up to two featured cast names. No lettering in images. "
-                'Return {"title":"...", "subtitle":"...", "pages":' + page_format + '} using the required counts.'
+                f"Return {output} using the required counts."
             )
             data = await complete(prompt, max(2400, 350 * sum(counts) if panels else 650 * length),
                                   lambda result: validate_pages(result, length, counts),
