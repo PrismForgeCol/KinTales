@@ -459,7 +459,7 @@ class ForgeStoryRequest(BaseModel):
     num_pages: Optional[int] = 4
     reader_profile: Literal["board", "picture", "early", "middle", "ya", "toon", "juvenile", "graphic", "ya_comic"] = "picture"
     art_style: Literal["auto", "3d", "watercolor", "ink", "paper"] = "auto"
-    llm_model: Optional[str] = "Qwen2.5-72B-Instruct-8bit"
+    llm_model: Optional[str] = None
     image_model: Optional[str] = "flux2-klein-4b"
 
 
