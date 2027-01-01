@@ -20,6 +20,7 @@ import json
 
 if __package__:
     from .story_profiles import EDITIONS, TEST_LENGTHS, story_directions
+    from .hall import Hall
     from .book_forge import draft, paginate
     from .learned_skills import (
         parse_feedback_tags,
@@ -31,6 +32,7 @@ if __package__:
     )
 else:
     from story_profiles import EDITIONS, TEST_LENGTHS, story_directions
+    from hall import Hall
     from book_forge import draft, paginate
     from learned_skills import (
         parse_feedback_tags,
@@ -473,6 +475,7 @@ class StoryCharacterInput(BaseModel):
 
 class ForgeStoryRequest(BaseModel):
     main_heroes: List[StoryCharacterInput]
+    hall_of_heroes: Optional[List[StoryCharacterInput]] = None
     participants: Optional[List[StoryCharacterInput]] = None
     theme_name: str
     track_name: Optional[str] = None
@@ -487,6 +490,21 @@ class ForgeStoryRequest(BaseModel):
 
     @model_validator(mode="after")
     def resolve_edition(self):
+        # The same saved profile can arrive twice from older clients. Keep the leading role.
+        def unique(profiles):
+            result = []
+            for character in profiles:
+                if character not in seen:
+                    seen.append(character)
+                    result.append(character)
+            return result
+
+        seen = []
+        self.main_heroes = unique(self.main_heroes)
+        if not self.main_heroes or any(not c.name.strip() for c in self.main_heroes):
+            raise ValueError("Select at least one named main hero")
+        if self.participants:
+            self.participants = unique(self.participants)
         if "reader_profile" not in self.model_fields_set and self.book_format == "comic":
             self.reader_profile = "juvenile"
         edition = EDITIONS[self.reader_profile]
@@ -626,6 +644,7 @@ async def _forge_events(req):
 
     cast = "\n".join(describe(c, "MAIN HERO" if i < len(req.main_heroes) else "SUPPORTING CREW")
                      for i, c in enumerate(all_chars))
+    hall = Hall(all_chars, req.hall_of_heroes)
     writing, art = story_directions(req.reader_profile, req.art_style)
     learned_writing = format_writing_skills_prompt()
     learned_image = format_image_skills_prompt()
@@ -640,6 +659,7 @@ async def _forge_events(req):
         f"Realm: {req.theme_name}\nAdventure track: {req.track_name or 'Standalone'}\n"
         f"Story idea: {req.story_idea or 'Invent an original adventure'}\nCast:\n{cast}\n"
         "Every main hero must contribute to the outcome. Include supporting characters naturally.\n"
+        + hall.guidance(" ".join([cast, req.story_idea or "", req.track_name or ""]))
         + (f"{learned_image}\n" if learned_image else "")
     )
     candidates = _get_story_llm_candidates(req.llm_model)
@@ -688,13 +708,6 @@ async def _forge_events(req):
         else:
             book = event
 
-    refs = {}
-    for c in all_chars:
-        angles = {item.get("key"): item.get("url") for item in c.turnarounds or []}
-        ref = angles.get("three_quarter") or angles.get("front") or c.avatar
-        if ref:
-            refs[c.name.strip().lower()] = ref
-    defaults = [refs[c.name.strip().lower()] for c in req.main_heroes if c.name.strip().lower() in refs][:2]
     uid = uuid.uuid4().hex[:12]
     suffix = (f" {art}. Preserve species and markings. Single scene, natural animal poses. "
               + (f"{learned_image} " if learned_image else "")
@@ -712,10 +725,17 @@ async def _forge_events(req):
         frames = pages
 
     async def render(frame, number):
-        names = [n.strip().lower() for n in frame["featured_characters"]]
-        selected = [refs[name] for name in names if name in refs][:2]
-        return await _render_story_page_image(frame["scene_prompt"] + suffix, selected or defaults,
+        identity, refs = hall.resolve(frame)
+        return await _render_story_page_image(frame["scene_prompt"] + identity + suffix, refs,
                                               req.image_model or "flux2-klein-4b", uid, number)
+
+    # Also resolve characters on text-only chapter pages and the right side of a spread.
+    illustrated = {id(f) for f in frames}
+    for page in pages:
+        for frame in page.get("panels") or [page]:
+            if id(frame) not in illustrated:
+                hall.resolve(frame)
+                frame["reference_characters"] = []
 
     missing = 0
     for start in range(0, len(frames), 2):
@@ -760,6 +780,7 @@ class StoryFeedbackRequest(BaseModel):
     current_image_url: Optional[str] = None
     featured_characters: Optional[List[str]] = None
     character_refs: Optional[List[str]] = None
+    hall_of_heroes: Optional[List[StoryCharacterInput]] = None
 
 
 async def _call_story_llm_simple(
@@ -855,6 +876,8 @@ async def submit_story_feedback(req: StoryFeedbackRequest):
     image_duration_ms = None
     writing_applied = False
     image_applied = False
+    hall = Hall([], req.hall_of_heroes)
+    context = " ".join([updated_text, updated_scene_prompt, req.feedback, *(req.featured_characters or [])])
 
     # 1. If page-level [WRITING] feedback is provided, immediately rewrite this page's text (and align scene_prompt)
     if req.scope == "page" and parsed["writing"]:
@@ -870,6 +893,7 @@ async def submit_story_feedback(req: StoryFeedbackRequest):
             f"Current Text: {updated_text}\n"
             f"Current Scene Prompt: {updated_scene_prompt}\n"
             f"Featured Characters: {', '.join(req.featured_characters or [])}\n\n"
+            f"{hall.guidance(context)}"
             f"USER [WRITING] FEEDBACK TO APPLY:\n{parsed['writing']}\n\n"
             "Rewrite this page cleanly to address the feedback. Keep scene_prompt aligned with any story changes."
         )
@@ -888,20 +912,25 @@ async def submit_story_feedback(req: StoryFeedbackRequest):
         except Exception as rw_err:
             print(f"Page writing revision failed: {rw_err}")
 
+    frame = {"text": updated_text, "scene_prompt": updated_scene_prompt,
+             "featured_characters": req.featured_characters or []}
+    identity, portraits = hall.resolve(frame, rewrite=writing_applied, correction=parsed["image"])
+
     # 2. If page-level [IMAGE] feedback is provided, immediately regenerate this page/panel illustration on FLUX.2-klein-4B
     if req.scope == "page" and parsed["image"]:
         learned_img_rules = format_image_skills_prompt()
         base_scene = (updated_scene_prompt or updated_text or req.story_title or "Illustrated children's storybook scene").strip()
         revised_prompt = (
-            f"{base_scene} IMPORTANT VISUAL CORRECTION: {parsed['image']}. "
+            f"{base_scene}{identity} IMPORTANT VISUAL CORRECTION: {parsed['image']}. "
             f"{art_dir}. Preserve exact species and markings from the reference images. "
             + (f"{learned_img_rules} " if learned_img_rules else "")
             + "Single scene, natural animal poses, no grids, lettering, speech bubbles or captions in the image."
         )
-        refs: List[str] = []
-        if req.current_image_url and (req.current_image_url.startswith("http") or req.current_image_url.startswith("data:image")):
+        refs = list(portraits)
+        if (not refs and not (req.hall_of_heroes and (frame["featured_characters"] or writing_applied))
+                and req.current_image_url and req.current_image_url.startswith(("http", "data:image"))):
             refs.append(req.current_image_url)
-        for r in (req.character_refs or []):
+        for r in ([] if req.hall_of_heroes else req.character_refs or []):
             if r and (r.startswith("http") or r.startswith("data:image")) and r not in refs:
                 refs.append(r)
         img_res = await _render_story_page_image(
@@ -960,6 +989,10 @@ async def submit_story_feedback(req: StoryFeedbackRequest):
         "updated_text": updated_text if writing_applied else None,
         "updated_scene_prompt": updated_scene_prompt if (writing_applied or image_applied) else None,
         "updated_image_url": updated_image_url,
+        "updated_featured_characters": frame["featured_characters"] if req.hall_of_heroes else None,
+        "hall_matches": frame["hall_matches"],
+        "hall_ambiguous": frame["hall_ambiguous"],
+        "reference_characters": frame["reference_characters"] if image_applied else None,
         "image_node": image_node,
         "image_duration_ms": image_duration_ms,
         "learned_summary": skill_result.get("summary"),

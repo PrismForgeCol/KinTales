@@ -1671,6 +1671,21 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                 }
             };
 
+            // Use the signed-in Hall only. Send one generated portrait, never the source photo gallery.
+            const serializeChar = (c) => {
+                const angle = key => (c.turnarounds || []).find(t => t.key === key && t.url)?.url;
+                const avatar = [angle('three_quarter'), angle('front'), c.avatar]
+                    .find(url => typeof url === 'string' && /^(https?:|data:image[/])/.test(url));
+                return {
+                    name: c.name, role: c.role || '', age: String(c.age || ''),
+                    quirk: c.quirk || '', visual_description: c.visual_description || '',
+                    avatar: avatar || null
+                };
+            };
+            const hallProfiles = (excluded = []) => characters
+                .filter(c => session?.user?.id && c.user_id === session.user.id && !excluded.includes(c.id))
+                .map(serializeChar);
+
             const handleSubmitStoryFeedback = async (scope) => {
                 if (!readingStory || !showDevWidgets || isGuest) return;
                 const rawFeedback = scope === 'page' ? pageFeedbackText : storyFeedbackText;
@@ -1748,6 +1763,7 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                             current_image_url: targetFrame?.image_url || null,
                             featured_characters: targetFrame?.featured_characters || [],
                             character_refs: charRefs.slice(0, 2),
+                            hall_of_heroes: scope === 'page' ? hallProfiles() : undefined,
                         }),
                     });
                     if (!res.ok) {
@@ -1766,6 +1782,10 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                         ...pan,
                                         text: data.writing_applied && data.updated_text ? data.updated_text : pan.text,
                                         scene_prompt: data.updated_scene_prompt || pan.scene_prompt,
+                                        featured_characters: data.updated_featured_characters ?? pan.featured_characters,
+                                        hall_matches: data.hall_matches ?? pan.hall_matches,
+                                        hall_ambiguous: data.hall_ambiguous ?? pan.hall_ambiguous,
+                                        reference_characters: data.reference_characters ?? pan.reference_characters,
                                         image_url: data.image_applied && data.updated_image_url ? data.updated_image_url : pan.image_url,
                                         node: data.image_node || pan.node,
                                         duration_ms: data.image_duration_ms || pan.duration_ms,
@@ -1778,6 +1798,10 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                                 heading: data.writing_applied && data.updated_heading ? data.updated_heading : p.heading,
                                 text: data.writing_applied && data.updated_text ? data.updated_text : p.text,
                                 scene_prompt: data.updated_scene_prompt || p.scene_prompt,
+                                featured_characters: data.updated_featured_characters ?? p.featured_characters,
+                                hall_matches: data.hall_matches ?? p.hall_matches,
+                                hall_ambiguous: data.hall_ambiguous ?? p.hall_ambiguous,
+                                reference_characters: data.reference_characters ?? p.reference_characters,
                                 image_url: data.image_applied && data.updated_image_url ? data.updated_image_url : p.image_url,
                                 node: data.image_node || p.node,
                                 duration_ms: data.image_duration_ms || p.duration_ms,
@@ -1865,24 +1889,13 @@ Plain, solid, clean warm off-white / soft pastel studio background only (no scen
                         book_format: edition.format, num_pages: storyPageCount, test_mode: testing
                     };
 
-                    const serializeChar = (c) => ({
-                        name: c.name,
-                        role: c.role || '',
-                        age: String(c.age || ''),
-                        quirk: c.quirk || '',
-                        visual_description: c.visual_description || '',
-                        avatar: (c.avatar && (c.avatar.startsWith('http') || c.avatar.startsWith('data:')))
-                            ? c.avatar
-                            : (c.image && (c.image.startsWith('http') || c.image.startsWith('data:')) ? c.image : null),
-                        turnarounds: c.turnarounds || []
-                    });
-
                     const forgeRes = await fetch(`${backendUrl}/api/forge-story`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json', 'Accept': 'application/x-ndjson' },
                         body: JSON.stringify({
                             main_heroes: mainHeroList.map(serializeChar),
                             participants: participantList.map(serializeChar),
+                            hall_of_heroes: hallProfiles([...selectedHeroes, ...selectedParticipants]),
                             theme_name: themeObj.name,
                             track_name: trackObj?.name || null,
                             story_idea: storyIdea.trim() || null,

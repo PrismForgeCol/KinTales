@@ -134,6 +134,8 @@ async def distill_and_update_skills(
         "You maintain KinTales' compact learned skill playbooks for children's story writing and illustration. "
         "Your job is to inspect new editorial feedback and decide what is a ONE-OFF fix for a single page vs. "
         "a REUSABLE rule that improves future stories and illustrations. "
+        "Do not generalize a local cast restriction into a ban on guests. New characters are welcome. "
+        "For Hall matches preserve existing identities. Never store names or personal details from a story as global rules. "
         "Merge duplicates, resolve contradictions in favor of the latest feedback, and keep every rule short and actionable. "
         "Return ONLY valid compact JSON with keys: writing_rules (array, max 15), image_rules (array, max 15), "
         "other_notes (array, max 40), learned_summary (short 1-sentence string)."
